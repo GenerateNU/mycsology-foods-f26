@@ -24,6 +24,7 @@ target_sources(app PRIVATE
     src/control/motor.c
     src/UI/ui.c
     src/sensors/hall_effect.c
+    src/control/control.c
     )
 
 target_include_directories(app PRIVATE 
