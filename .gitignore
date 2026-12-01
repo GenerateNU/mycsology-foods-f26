@@ -8,3 +8,7 @@ doc/
 modules/
 tools/
 zephyr/
+
+build-blinky*/
+blinky_pcb_hsi.overlay
+blinky_pcb.overlay

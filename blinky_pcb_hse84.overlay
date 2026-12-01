@@ -1,0 +1,23 @@
+/* DIAGNOSTIC: 8 MHz crystal, but only 84 MHz SYSCLK (half speed).
+ * 8 MHz / M(4) = 2 MHz -> x N(168) = 336 MHz VCO -> /P(4) = 84 MHz, /Q(7) = 48 MHz USB.
+ */
+&clk_hse {
+	clock-frequency = <DT_FREQ_M(8)>;
+};
+
+&pll {
+	div-m = <4>;
+	mul-n = <168>;
+	div-p = <4>;
+	div-q = <7>;
+};
+
+&rcc {
+	clock-frequency = <DT_FREQ_M(84)>;
+	apb1-prescaler = <2>;
+	apb2-prescaler = <1>;
+};
+
+&led {
+	gpios = <&gpioc 0 GPIO_ACTIVE_HIGH>;
+};
