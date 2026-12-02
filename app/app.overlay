@@ -206,3 +206,21 @@
 
 &tim3_ch1_pa6 { bias-pull-up; };   /* A2: encoder A */
 &tim3_ch2_pa7 { bias-pull-up; };   /* A3: encoder B */
+
+/* Custom PCB: 8 MHz HSE crystal (the Feather board file assumes 12 MHz).
+ * 8 MHz / M(4) = 2 MHz -> x N(168) = 336 MHz VCO -> /P(2) = 168 MHz SYSCLK, /Q(7) = 48 MHz USB.
+ * Same SYSCLK/APB clocks as the Feather, so the timer prescalers above stay valid.
+ */
+&clk_hse {
+	clock-frequency = <DT_FREQ_M(8)>;
+};
+
+&pll {
+	div-m = <4>;
+	mul-n = <168>;
+	div-p = <2>;
+	div-q = <7>;
+};
+
+/* USART3 (PB10/PB11) is routed to other circuitry on the custom PCB; console uses RTT instead. */
+&usart3 { status = "disabled"; };
