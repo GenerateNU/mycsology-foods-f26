@@ -12,6 +12,7 @@
 #include "heater.h"
 #include "motor.h"
 #include "ui.h"
+#include "control.h"
 
 LOG_MODULE_REGISTER(main_thread);
 
@@ -29,7 +30,6 @@ mcu_t mcu = {
 const struct device *setpoint = DEVICE_DT_GET(DT_NODELABEL(ht16k33));
 static const struct device *buzzer_dev = DEVICE_DT_GET(DT_NODELABEL(buzzer));
 static const struct pwm_dt_spec fan = PWM_DT_SPEC_GET(DT_ALIAS(fan_pwm));
-static const struct pwm_dt_spec heater = PWM_DT_SPEC_GET(DT_ALIAS(heater_pwm));
 
 int main(void) {
     k_sleep(K_MSEC(3000));
@@ -52,7 +52,7 @@ int main(void) {
 
     int32_t last_pos = dial_get_position();
 
-    init_heater(&heater);
+    //init_heater(&heater);
 
     init_motors();
     mover_stepper_move_mm(10);

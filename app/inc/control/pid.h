@@ -26,3 +26,6 @@ typedef struct {
     // Controller output
     float out;
 } PIDController;
+
+void PID_Init(PIDController *pid);
+float PID_Update(PIDController *pid, float measurement);
