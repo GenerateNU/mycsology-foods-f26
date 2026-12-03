@@ -60,21 +60,12 @@ int main(void) {
 
     go_home_rake();
 
-    ui_sequence();
-
     while (1) {
-        //rake_stepper_move_deg(-360);
-        /*
-        int32_t pos = dial_get_position();
-        int32_t delta = pos - last_pos;
-        delta = delta / 2;
-        last_pos = pos;
-        LOG_INF("delta = %d", delta);
-
-        fan_speed = CLAMP(fan_speed + delta, 0, 100);
-        LOG_INF("fan speed = %d", fan_speed);
-        set_fan_percent(&fan, fan_speed);
-        */
+        ui_sequence();
+		if (mcu.bake_start) {
+			control_loop();
+			mcu.bake_start = false;
+		}
         k_sleep(K_MSEC(500));
     }
     
