@@ -1,0 +1,6 @@
+board:
+  name: mycsology_main
+  full_name: Mycsology Foods Main PCB
+  vendor: generate
+  socs:
+    - name: stm32f405xx

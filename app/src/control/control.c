@@ -10,7 +10,7 @@
 
 extern mcu_t mcu;
 
-float find_max(const float *arr, size_t len)
+static float find_max(const float *arr, size_t len)
 {
 	__ASSERT(arr != NULL && len > 0, "Array must be non-empty");
 	float max = arr[0];
@@ -22,7 +22,7 @@ float find_max(const float *arr, size_t len)
 	return max;
 }
 
-float find_min(const float *arr, size_t len)
+static float find_min(const float *arr, size_t len)
 {
 	__ASSERT(arr != NULL && len > 0, "Array must be non-empty");
 	float min = arr[0];
@@ -71,7 +71,7 @@ int control_loop() {
         /*
         TODO: Add real sensor input
         */
-        read_avg_sensors();
+        //read_avg_sensors();
 
         float *temps;
         size_t temps_len;

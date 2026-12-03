@@ -3,6 +3,9 @@ cmake_minimum_required(VERSION 3.20)
 
 set(SNIPPET cdc-acm-console)
 
+# custom boards live in app/boards/ (e.g. mycsology_main)
+list(APPEND BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
+
 # for global installs
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 
@@ -25,6 +28,7 @@ target_sources(app PRIVATE
     src/UI/ui.c
     src/sensors/hall_effect.c
     src/control/control.c
+    src/control/pid.c
     )
 
 target_include_directories(app PRIVATE 

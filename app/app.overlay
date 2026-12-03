@@ -1,404 +1,473 @@
 /*
  * Zephyr devicetree overlay for MAIN_PCB (U1 = STM32F405VGT6, LQFP100)
  *
- * Generated from MAIN_PCB.PcbDoc pad nets + MCU.SchDoc pin names.
- * Net names in comments match the Altium nets so the pinout doc and this
- * file can be cross-checked line by line.
+ * Node names, labels and aliases follow the Feather prototype overlay
+ * (buzzer, fan_pwm, heater_pwm, button_N, limit_switch_N, stepper,
+ * mover_stepper, qdec, hall, ds2482_800, w1), so existing app code that
+ * uses DT_ALIAS()/DT_NODELABEL() on those names keeps working.
+ * New hardware on this PCB gets names in the same style.
  *
- * Intended base: a minimal custom board that includes
- *   #include <st/f4/stm32f405Xg.dtsi>
- *   #include <st/f4/stm32f405vgtx-pinctrl.dtsi>
- * If you apply it on top of an existing board (e.g. a Feather/Discovery
- * board), disable that board's own LEDs/buttons/peripherals first.
+ * Pin/net data comes from MAIN_PCB.PcbDoc pad nets; comments name the
+ * Altium net so this file can be checked against the pinout doc.
  *
- * Suggested prj.conf:
- *   CONFIG_GPIO=y  CONFIG_PWM=y  CONFIG_ADC=y  CONFIG_I2C=y  CONFIG_SPI=y
- *   CONFIG_LED=y   CONFIG_INPUT=y
- *   CONFIG_SENSOR=y                       # STM32 QDEC (encoder)
- *   CONFIG_W1=y                           # DS2482-800
- *   CONFIG_I2C_TCA954X=y                  # TCA9548A mux
- *   CONFIG_DISK_ACCESS=y CONFIG_SDHC=y CONFIG_SDMMC_SUBSYS=y   # microSD
- *   CONFIG_USB_DEVICE_STACK_NEXT=y        # USB-C (device only)
+ * Base board: written to sit on top of adafruit_feather_stm32f405 (the
+ * prototype target). The "Feather cleanup" section at the bottom turns off
+ * the Feather peripherals whose pins this PCB uses for something else.
+ * The same file also works on a bare custom board built on
+ * <st/f4/stm32f405Xg.dtsi>.
+ *
+ * Console: this PCB has no UART. Use RTT over J5 (CONFIG_USE_SEGGER_RTT=y,
+ * CONFIG_RTT_CONSOLE=y, CONFIG_UART_CONSOLE=n) or USB CDC ACM.
  */
 
-#include <zephyr/dt-bindings/gpio/gpio.h>
-#include <zephyr/dt-bindings/pwm/pwm.h>
-#include <zephyr/dt-bindings/adc/adc.h>
-#include <zephyr/dt-bindings/input/input-event-codes.h>
-#include <zephyr/dt-bindings/sensor/qdec_stm32.h>
-#include <zephyr/dt-bindings/i2c/i2c.h>
-
 /* ------------------------------------------------------------------ */
-/* Clocks: 8 MHz HSE (Y1) -> PLL -> 168 MHz SYSCLK, 48 MHz USB         */
-/* No LSE crystal fitted (PC14/PC15 unconnected).                      */
+/* Clocks: 8 MHz HSE (Y1) -> 168 MHz SYSCLK, 48 MHz USB.               */
+/* Overrides the Feather's 12 MHz settings.                            */
 /* ------------------------------------------------------------------ */
 
 &clk_hse {
-	clock-frequency = <DT_FREQ_M(8)>;
-	status = "okay";
+    clock-frequency = <DT_FREQ_M(8)>;
+    status = "okay";
 };
 
 &pll {
-	div-m = <8>;
-	mul-n = <336>;
-	div-p = <2>;     /* 336 / 2 = 168 MHz */
-	div-q = <7>;     /* 336 / 7 =  48 MHz for USB OTG FS */
-	clocks = <&clk_hse>;
-	status = "okay";
+    div-m = <8>;
+    mul-n = <336>;
+    div-p = <2>;    /* 168 MHz */
+    div-q = <7>;    /* 48 MHz for USB OTG FS */
+    clocks = <&clk_hse>;
+    status = "okay";
 };
 
 &rcc {
-	clocks = <&pll>;
-	clock-frequency = <DT_FREQ_M(168)>;
-	ahb-prescaler = <1>;
-	apb1-prescaler = <4>;   /* 42 MHz (timers 84 MHz) */
-	apb2-prescaler = <2>;   /* 84 MHz (timers 168 MHz) */
+    clocks = <&pll>;
+    clock-frequency = <DT_FREQ_M(168)>;
+    ahb-prescaler = <1>;
+    apb1-prescaler = <4>;   /* 42 MHz, APB1 timers 84 MHz */
+    apb2-prescaler = <2>;   /* 84 MHz, APB2 timers 168 MHz */
 };
-
-/* ------------------------------------------------------------------ */
-/* Chosen / aliases                                                    */
-/* ------------------------------------------------------------------ */
 
 / {
-	aliases {
-		led0 = &debug_led;
-		sw0 = &start_btn;
-		qdec0 = &qdec3;
-		w1-master = &w1_ch0;
-	};
+    /* Buzzer: TIM12 CH2 on PB15 (NetR5_1 -> R5 -> BUZ_PWM -> J10). */
+    buzzer: buzzer {
+        compatible = "pwm-buzzer";
+        /* Period is only a default; the driver changes it per tone. */
+        pwms = <&pwm12 2 PWM_HZ(2700) PWM_POLARITY_NORMAL>;
+    };
 
-	/* ---------------- LEDs (all active high) ---------------------- */
-	leds {
-		compatible = "gpio-leds";
+    pwmleds {
+        compatible = "pwm-leds";
 
-		debug_led: led_debug {
-			gpios = <&gpioc 0 GPIO_ACTIVE_HIGH>;      /* pin 15  DEBUG_LED -> R6 -> D3 */
-			label = "Debug LED D3";
-		};
-		led_fan_spd: led_fan_spd {
-			gpios = <&gpiod 8 GPIO_ACTIVE_HIGH>;      /* pin 55  FAN_SPD_FET   (Q1) */
-			label = "Fan speed LED";
-		};
-		led_time: led_time {
-			gpios = <&gpiod 9 GPIO_ACTIVE_HIGH>;      /* pin 56  TIME_FET      (Q2) */
-			label = "Time LED";
-		};
-		led_rh: led_rh {
-			gpios = <&gpiod 10 GPIO_ACTIVE_HIGH>;     /* pin 57  RH_FET        (Q3) */
-			label = "RH LED";
-		};
-		led_substr_temp: led_substr_temp {
-			gpios = <&gpiod 11 GPIO_ACTIVE_HIGH>;     /* pin 58  SUBSTR_TEMP_FET (Q4) */
-			label = "Substrate temp LED";
-		};
-		led_ch_temp: led_ch_temp {
-			gpios = <&gpiod 12 GPIO_ACTIVE_HIGH>;     /* pin 59  CH_TEMP_FET   (Q5) */
-			label = "Chamber temp LED";
-		};
-		led_auto: led_auto {
-			gpios = <&gpiod 13 GPIO_ACTIVE_HIGH>;     /* pin 60  AUTO_FET      (Q6) */
-			label = "Auto LED";
-		};
-		led_level: led_level {
-			gpios = <&gpiod 14 GPIO_ACTIVE_HIGH>;     /* pin 61  LEVEL_FET     (Q7) */
-			label = "Level LED";
-		};
-		led_sd: led_sd {
-			gpios = <&gpiob 12 GPIO_ACTIVE_HIGH>;     /* pin 51  SD_LED_FET    (Q8) */
-			label = "SD LED";
-		};
-		led_progress: led_progress {
-			gpios = <&gpiob 13 GPIO_ACTIVE_HIGH>;     /* pin 52  PRGRS_LED_FET (Q9) */
-			label = "Progress LED";
-		};
-		led_mix: led_mix {
-			gpios = <&gpiob 14 GPIO_ACTIVE_HIGH>;     /* pin 53  MIX_R_FET     (Q10) */
-			label = "Mix LED";
-		};
-	};
+        /* ---- Fans: 4-pin PWM, TIM1, 25 kHz ---- */
+        fan_pwm: fan_pwm {
+            pwms = <&pwm1 1 PWM_USEC(40) PWM_POLARITY_NORMAL>;   // cool fan, PE9  PWM_FAN_COOL  -> J27.4
+        };
+        fan_humid_pwm: fan_humid_pwm {
+            pwms = <&pwm1 3 PWM_USEC(40) PWM_POLARITY_NORMAL>;   // humid fan, PE13 PWM_FAN_HUMID -> J28.4
+        };
+        fan_conv_pwm: fan_conv_pwm {
+            pwms = <&pwm1 4 PWM_USEC(40) PWM_POLARITY_NORMAL>;   // conv fan, PE14 PWM_FAN_CONV  -> J29.4
+        };
 
-	/* ------------- Buttons & switches (external pull-ups) --------- */
-	buttons {
-		compatible = "gpio-keys";
+        /* ---- Heaters: TIM2, slow PWM as on the prototype ---- */
+        heater_pwm: heater_pwm {
+            pwms = <&pwm2 1 PWM_MSEC(2000) PWM_POLARITY_NORMAL>; // heater 1, PA0 PWM_HEATER  -> U8
+        };
+        heater2_pwm: heater2_pwm {
+            pwms = <&pwm2 2 PWM_MSEC(2000) PWM_POLARITY_NORMAL>; // heater 2, PA1 PWM_HEATER2 -> U9
+        };
+        heater3_pwm: heater3_pwm {
+            pwms = <&pwm2 3 PWM_MSEC(2000) PWM_POLARITY_NORMAL>; // heater 3, PA2 PWM_HEATER3 -> U12
+        };
+        heater4_pwm: heater4_pwm {
+            pwms = <&pwm2 4 PWM_MSEC(2000) PWM_POLARITY_NORMAL>; // heater 4, PA3 PWM_HEATER4 -> U13
+        };
+    };
 
-		start_btn: btn_start {
-			gpios = <&gpioa 9 GPIO_ACTIVE_LOW>;       /* pin 68  START_BTN  J9, R36 pull-up */
-			label = "Start";
-			zephyr,code = <INPUT_KEY_S>;
-		};
-		mix_btn: btn_mix {
-			gpios = <&gpioa 10 GPIO_ACTIVE_LOW>;      /* pin 69  MIX_BTN    J11, R35 pull-up */
-			label = "Mix";
-			zephyr,code = <INPUT_KEY_M>;
-		};
-		enc_push: btn_enc_push {
-			gpios = <&gpioc 8 GPIO_ACTIVE_LOW>;       /* pin 65  PUSH       J6.2, R34 pull-up */
-			label = "Encoder push";
-			zephyr,code = <INPUT_KEY_ENTER>;
-		};
-		switch_1: switch_1 {
-			gpios = <&gpiod 1 GPIO_ACTIVE_LOW>;       /* pin 82  SWITCH_OUT  J21, R48 pull-up */
-			label = "Switch 1 (J21)";
-			zephyr,code = <INPUT_KEY_1>;
-		};
-		switch_2: switch_2 {
-			gpios = <&gpiod 2 GPIO_ACTIVE_LOW>;       /* pin 83  SWITCH_OUT2 J22, R53 pull-up */
-			label = "Switch 2 (J22)";
-			zephyr,code = <INPUT_KEY_2>;
-		};
-	};
+    /* All three have 10k external pull-ups and RC filters on the PCB. */
+    buttons {
+        compatible = "gpio-keys";
+        button_0: button_0 {
+            gpios = <&gpioc 8 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;   // ui button (encoder push), PC8 PUSH -> J6.2
+        };
+        button_1: button_1 {
+            gpios = <&gpioa 9 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;   // start button, PA9 START_BTN -> J9.1
+        };
+        button_2: button_2 {
+            gpios = <&gpioa 10 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;  // mix button, PA10 MIX_BTN -> J11.1
+        };
+    };
 
-	/*
-	 * Everything without a dedicated Zephyr driver binding lives here.
-	 * Access with e.g.
-	 *   PWM_DT_SPEC_GET_BY_NAME(DT_PATH(zephyr_user), heater1)
-	 *   GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), stepper1_step_gpios)
-	 *   ADC_DT_SPEC_GET_BY_NAME(DT_PATH(zephyr_user), sensor_5v)
-	 */
-	zephyr,user {
-		/* ----- PWM outputs ----- */
-		pwms = <&pwm2 1 PWM_MSEC(1) PWM_POLARITY_NORMAL>,   /* PA0  PWM_HEATER   -> U8  */
-		       <&pwm2 2 PWM_MSEC(1) PWM_POLARITY_NORMAL>,   /* PA1  PWM_HEATER2  -> U9  */
-		       <&pwm2 3 PWM_MSEC(1) PWM_POLARITY_NORMAL>,   /* PA2  PWM_HEATER3  -> U12 */
-		       <&pwm2 4 PWM_MSEC(1) PWM_POLARITY_NORMAL>,   /* PA3  PWM_HEATER4  -> U13 */
-		       <&pwm1 1 PWM_USEC(40) PWM_POLARITY_NORMAL>,  /* PE9  PWM_FAN_COOL  J27.4, 25 kHz */
-		       <&pwm1 3 PWM_USEC(40) PWM_POLARITY_NORMAL>,  /* PE13 PWM_FAN_HUMID J28.4, 25 kHz */
-		       <&pwm1 4 PWM_USEC(40) PWM_POLARITY_NORMAL>,  /* PE14 PWM_FAN_CONV  J29.4, 25 kHz */
-		       <&pwm12 2 PWM_USEC(370) PWM_POLARITY_NORMAL>;/* PB15 BUZ_PWM via R5 -> J10, ~2.7 kHz */
-		pwm-names = "heater1", "heater2", "heater3", "heater4",
-			    "fan_cool", "fan_humid", "fan_conv", "buzzer";
+    limit_switches {
+        compatible = "gpio-keys";
+        limit_switch_0: limit_switch_0 {
+            gpios = <&gpiod 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;   // limit switch, PD1 SWITCH_OUT  -> J21
+        };
+        limit_switch_1: limit_switch_1 {
+            gpios = <&gpiod 2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;   // limit switch 2, PD2 SWITCH_OUT2 -> J22
+        };
+    };
 
-		/* ----- Analog: J15 sensor (5 V) through R39 4.7k / R40 8.2k ----- */
-		io-channels = <&adc1 14>;                             /* PC4  MCU_ADC */
-		io-channel-names = "sensor_5v";
+    /* stepper = A4988 U4 (nets without suffix) */
+    stepper: stepper {
+        compatible = "zephyr,gpio-step-dir-stepper-ctrl";
+        step-gpios = <&gpiob 6 GPIO_ACTIVE_HIGH>;   // STEP      PB6 (also TIM4_CH1)
+        dir-gpios  = <&gpiob 5 GPIO_ACTIVE_HIGH>;   // DIRECTION PB5
+        status = "okay";
+    };
 
-		/* ----- Fans: 24 V relays and tach feedback ----- */
-		fan-cool-en-gpios  = <&gpioe 8 GPIO_ACTIVE_HIGH>;     /* pin 39 ONOFF_FAN_COOL  -> R65 -> K1 */
-		fan-humid-en-gpios = <&gpioe 10 GPIO_ACTIVE_HIGH>;    /* pin 41 ONOFF_FAN_HUMID -> R93 -> K2 */
-		fan-cool-tach-gpios  = <&gpioe 11 GPIO_ACTIVE_HIGH>;  /* pin 42 TACH_FB_COOL  J27.3, R78 pull-up */
-		fan-humid-tach-gpios = <&gpioe 12 GPIO_ACTIVE_HIGH>;  /* pin 43 TACH_FB_HUMID J28.3, R94 pull-up */
-		fan-conv-tach-gpios  = <&gpioe 15 GPIO_ACTIVE_HIGH>;  /* pin 46 TACH_FB_CONV  J29.3, R105 pull-up */
+    /* mover_stepper = A4988 U5 (nets with "(2)" suffix) */
+    mover_stepper: mover_stepper {
+        compatible = "zephyr,gpio-step-dir-stepper-ctrl";
+        step-gpios = <&gpiob 8 GPIO_ACTIVE_HIGH>;   // STEP(2)      PB8 (also TIM4_CH3)
+        dir-gpios  = <&gpiob 7 GPIO_ACTIVE_HIGH>;   // DIRECTION(2) PB7
+        status = "okay";
+    };
 
-		/* ----- microSD card detect (verify polarity on your SD module) ----- */
-		sd-cd-gpios = <&gpiod 0 GPIO_ACTIVE_LOW>;             /* pin 81 SD_CD J8.8, R38 pull-up */
+    /* Merges with the Feather's /leds node (its PC1 LED is unused here). */
+    leds {
+        compatible = "gpio-leds";
+        debug_led: debug_led {
+            gpios = <&gpioc 0 GPIO_ACTIVE_HIGH>;    // PC0  DEBUG_LED -> R6 -> D3
+        };
+        fan_spd_led: fan_spd_led {
+            gpios = <&gpiod 8 GPIO_ACTIVE_HIGH>;    // PD8  FAN_SPD_FET     (Q1)
+        };
+        time_led: time_led {
+            gpios = <&gpiod 9 GPIO_ACTIVE_HIGH>;    // PD9  TIME_FET        (Q2)
+        };
+        rh_led: rh_led {
+            gpios = <&gpiod 10 GPIO_ACTIVE_HIGH>;   // PD10 RH_FET          (Q3)
+        };
+        substr_temp_led: substr_temp_led {
+            gpios = <&gpiod 11 GPIO_ACTIVE_HIGH>;   // PD11 SUBSTR_TEMP_FET (Q4)
+        };
+        ch_temp_led: ch_temp_led {
+            gpios = <&gpiod 12 GPIO_ACTIVE_HIGH>;   // PD12 CH_TEMP_FET     (Q5)
+        };
+        auto_led: auto_led {
+            gpios = <&gpiod 13 GPIO_ACTIVE_HIGH>;   // PD13 AUTO_FET        (Q6)
+        };
+        level_led: level_led {
+            gpios = <&gpiod 14 GPIO_ACTIVE_HIGH>;   // PD14 LEVEL_FET       (Q7)
+        };
+        sd_led: sd_led {
+            gpios = <&gpiob 12 GPIO_ACTIVE_HIGH>;   // PB12 SD_LED_FET      (Q8)
+        };
+        progress_led: progress_led {
+            gpios = <&gpiob 13 GPIO_ACTIVE_HIGH>;   // PB13 PRGRS_LED_FET   (Q9)
+        };
+        mix_led: mix_led {
+            gpios = <&gpiob 14 GPIO_ACTIVE_HIGH>;   // PB14 MIX_R_FET       (Q10)
+        };
+    };
 
-		/*
-		 * ----- Stepper 1: A4988 U4 -----
-		 * STEP on PB6 is also TIM4_CH1 if you later want hardware step pulses.
-		 */
-		stepper1-step-gpios   = <&gpiob 6 GPIO_ACTIVE_HIGH>;  /* pin 92 STEP      */
-		stepper1-dir-gpios    = <&gpiob 5 GPIO_ACTIVE_HIGH>;  /* pin 91 DIRECTION */
-		stepper1-en-gpios     = <&gpiob 4 GPIO_ACTIVE_LOW>;   /* pin 90 ENABLE (nENABLE) */
-		stepper1-sleep-gpios  = <&gpiod 7 GPIO_ACTIVE_LOW>;   /* pin 88 SLEEP  (nSLEEP), R47 pull-up */
-		stepper1-reset-gpios  = <&gpiod 3 GPIO_ACTIVE_LOW>;   /* pin 84 RESET  (nRESET) */
-		stepper1-ms-gpios     = <&gpiod 6 GPIO_ACTIVE_HIGH>,  /* pin 87 MS1 */
-					<&gpiod 5 GPIO_ACTIVE_HIGH>,  /* pin 86 MS2 */
-					<&gpiod 4 GPIO_ACTIVE_HIGH>;  /* pin 85 MS3 */
+    /*
+     * Pins with no Zephyr binding of their own. Names follow the node
+     * they belong to (stepper-*, mover-stepper-*, fan-*).
+     *   GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), stepper_en_gpios)
+     */
+    zephyr,user {
+        /* A4988 U4 control pins (stepper) */
+        stepper-en-gpios    = <&gpiob 4 GPIO_ACTIVE_LOW>;    // ENABLE PB4
+        stepper-sleep-gpios = <&gpiod 7 GPIO_ACTIVE_LOW>;    // SLEEP  PD7, R47 pull-up
+        stepper-reset-gpios = <&gpiod 3 GPIO_ACTIVE_LOW>;    // RESET  PD3
+        stepper-ms-gpios    = <&gpiod 6 GPIO_ACTIVE_HIGH>,   // MS1 PD6
+                              <&gpiod 5 GPIO_ACTIVE_HIGH>,   // MS2 PD5
+                              <&gpiod 4 GPIO_ACTIVE_HIGH>;   // MS3 PD4
 
-		/*
-		 * ----- Stepper 2: A4988 U5 -----
-		 * STEP on PB8 is also TIM4_CH3.
-		 * Note: PB9 floats at reset and the A4988 pulls ENABLE low
-		 * internally, so motor 2 is energised until firmware drives
-		 * this pin; configure it early in boot.
-		 */
-		stepper2-step-gpios   = <&gpiob 8 GPIO_ACTIVE_HIGH>;  /* pin 95 STEP(2)      */
-		stepper2-dir-gpios    = <&gpiob 7 GPIO_ACTIVE_HIGH>;  /* pin 93 DIRECTION(2) */
-		stepper2-en-gpios     = <&gpiob 9 GPIO_ACTIVE_LOW>;   /* pin 96 ENABLE(2) */
-		stepper2-sleep-gpios  = <&gpioe 0 GPIO_ACTIVE_LOW>;   /* pin 97 SLEEP(2), R55 pull-up */
-		stepper2-reset-gpios  = <&gpioe 1 GPIO_ACTIVE_LOW>;   /* pin 98 RESET(2) */
-		stepper2-ms-gpios     = <&gpioe 4 GPIO_ACTIVE_HIGH>,  /* pin 3 MS1(2) */
-					<&gpioe 3 GPIO_ACTIVE_HIGH>,  /* pin 2 MS2(2) */
-					<&gpioe 2 GPIO_ACTIVE_HIGH>;  /* pin 1 MS3(2) */
-	};
+        /* A4988 U5 control pins (mover_stepper).
+         * PB9 floats at reset and the A4988 pulls ENABLE low internally,
+         * so this motor is energised until firmware drives the pin. */
+        mover-stepper-en-gpios    = <&gpiob 9 GPIO_ACTIVE_LOW>;  // ENABLE(2) PB9
+        mover-stepper-sleep-gpios = <&gpioe 0 GPIO_ACTIVE_LOW>;  // SLEEP(2)  PE0, R55 pull-up
+        mover-stepper-reset-gpios = <&gpioe 1 GPIO_ACTIVE_LOW>;  // RESET(2)  PE1
+        mover-stepper-ms-gpios    = <&gpioe 4 GPIO_ACTIVE_HIGH>, // MS1(2) PE4
+                                    <&gpioe 3 GPIO_ACTIVE_HIGH>, // MS2(2) PE3
+                                    <&gpioe 2 GPIO_ACTIVE_HIGH>; // MS3(2) PE2
+
+        /* Fan 24 V relays (fan = cool fan, same as fan_pwm) */
+        fan-en-gpios       = <&gpioe 8 GPIO_ACTIVE_HIGH>;    // PE8  ONOFF_FAN_COOL  -> R65 -> K1
+        fan-humid-en-gpios = <&gpioe 10 GPIO_ACTIVE_HIGH>;   // PE10 ONOFF_FAN_HUMID -> R93 -> K2
+
+        /* Fan tach inputs, open collector with 10k pull-ups */
+        fan-tach-gpios       = <&gpioe 11 GPIO_ACTIVE_HIGH>; // PE11 TACH_FB_COOL  J27.3
+        fan-humid-tach-gpios = <&gpioe 12 GPIO_ACTIVE_HIGH>; // PE12 TACH_FB_HUMID J28.3
+        fan-conv-tach-gpios  = <&gpioe 15 GPIO_ACTIVE_HIGH>; // PE15 TACH_FB_CONV  J29.3
+
+        /* microSD card detect, R38 pull-up (check polarity on your module) */
+        sd-cd-gpios = <&gpiod 0 GPIO_ACTIVE_LOW>;            // PD0 SD_CD J8.8
+    };
+
+    aliases {
+        led0 = &debug_led;
+        b0 = &button_0;
+        b1 = &button_1;
+        b2 = &button_2;
+        fan-pwm = &fan_pwm;
+        fan-humid-pwm = &fan_humid_pwm;
+        fan-conv-pwm = &fan_conv_pwm;
+        heater-pwm = &heater_pwm;
+        heater2-pwm = &heater2_pwm;
+        heater3-pwm = &heater3_pwm;
+        heater4-pwm = &heater4_pwm;
+        stepper = &stepper;
+        mover-stepper = &mover_stepper;
+        limit-sw = &limit_switch_0;
+        limit-sw2 = &limit_switch_1;
+    };
 };
 
 /* ------------------------------------------------------------------ */
-/* PWM timers                                                          */
-/* ------------------------------------------------------------------ */
-
-/* TIM2 CH1-4: heater PWM (PA0..PA3, AF1) */
-&timers2 {
-	st,prescaler = <0>;
-	status = "okay";
-
-	pwm2: pwm {
-		pinctrl-0 = <&tim2_ch1_pa0 &tim2_ch2_pa1 &tim2_ch3_pa2 &tim2_ch4_pa3>;
-		pinctrl-names = "default";
-		status = "okay";
-	};
-};
-
-/* TIM1 CH1/CH3/CH4: 4-pin fan PWM (PE9, PE13, PE14, AF1) */
-&timers1 {
-	st,prescaler = <0>;
-	status = "okay";
-
-	pwm1: pwm {
-		pinctrl-0 = <&tim1_ch1_pe9 &tim1_ch3_pe13 &tim1_ch4_pe14>;
-		pinctrl-names = "default";
-		status = "okay";
-	};
-};
-
-/* TIM12 CH2: buzzer (PB15, AF9) */
-&timers12 {
-	st,prescaler = <0>;
-	status = "okay";
-
-	pwm12: pwm {
-		pinctrl-0 = <&tim12_ch2_pb15>;
-		pinctrl-names = "default";
-		status = "okay";
-	};
-};
-
-/* TIM3 encoder mode: rotary encoder A/B (PC6, PC7, AF2) */
-&timers3 {
-	status = "okay";
-
-	qdec3: qdec {
-		compatible = "st,stm32-qdec";
-		pinctrl-0 = <&tim3_ch1_pc6 &tim3_ch2_pc7>;   /* ENC_A_MCU, ENC_B_MCU */
-		pinctrl-names = "default";
-		st,input-filter-level = <FDIV32_N8>;
-		st,counts-per-revolution = <24>;             /* set to your encoder's value */
-		status = "okay";
-	};
-};
-
-/* ------------------------------------------------------------------ */
-/* ADC1: PC4 = ADC1_IN14 (MCU_ADC)                                     */
+/* ADC + hall rotary sensor (J15: 5V / signal / GND)                   */
 /* ------------------------------------------------------------------ */
 
 &adc1 {
-	pinctrl-0 = <&adc1_in14_pc4>;
+	pinctrl-0 = <&adc1_in14_pc4>;       /* PC4 MCU_ADC = ADC1_IN14 */
 	pinctrl-names = "default";
-	st,adc-clock-source = "SYNC";   /* older Zephyr (<4.0): <SYNC> */
+	st,adc-clock-source = "SYNC";
 	st,adc-prescaler = <4>;
+	vref-mv = <3300>;                   /* VREF+ tied to the 3V3 rail (U16) */
+	status = "okay";
+
 	#address-cells = <1>;
 	#size-cells = <0>;
-	status = "okay";
 
 	channel@e {
 		reg = <14>;
 		zephyr,gain = "ADC_GAIN_1";
-		zephyr,reference = "ADC_REF_INTERNAL";      /* VREF+ = 3V3 */
-		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_TICKS, 480)>;
 		zephyr,resolution = <12>;
 	};
 };
 
+/ {
+	hall: rotary_sensor {
+		compatible = "littelfuse,55300";
+		io-channels = <&adc1 14>;
+
+		/* Sensor's own output range (NOT the divided voltage) */
+		output-min-mv = <500>;            /* output at 0 deg   */
+		output-max-mv = <4500>;           /* output at 360 deg */
+
+		/* PCB divider: R39 4.7k (top) + R40 8.2k (bottom).
+		 * 4.5 V in -> 2.86 V at PC4. */
+		full-ohms = <12900>;
+		output-ohms = <8200>;
+
+		/* Magnet detection */
+		band-margin-mv = <250>;
+		jitter-threshold-mdeg = <20000>;
+		debounce = <3>;
+
+		/* Smoothing */
+		samples = <8>;
+		filter-shift = <2>;
+
+		status = "okay";
+	};
+};
+
 /* ------------------------------------------------------------------ */
-/* I2C2: PB10 SCL / PB11 SDA (MCU_SC / MCU_SD), pull-ups R43/R42       */
-/* Also broken out on J7.                                              */
+/* Timers                                                              */
+/* ------------------------------------------------------------------ */
+
+&timers12 {
+    /* TIM12 runs from the 84 MHz APB1 timer clock: 84 MHz / (49+1) = 1.68 MHz tick,
+     * the same tick the prototype buzzer used on TIM8. Tones down to ~26 Hz fit in 16 bits. */
+    st,prescaler = <49>;
+    status = "okay";
+
+    pwm12: pwm {
+        pinctrl-0 = <&tim12_ch2_pb15>;   /* PB15 */
+        pinctrl-names = "default";
+        status = "okay";
+    };
+};
+
+&timers3 {
+    status = "okay";
+
+    qdec: qdec {
+        status = "okay";
+        pinctrl-0 = <&tim3_ch1_pc6 &tim3_ch2_pc7>;   /* ENC_A_MCU, ENC_B_MCU */
+        pinctrl-names = "default";
+        st,input-filter-level = <FDIV32_N8>;
+        st,counts-per-revolution = <48>;
+    };
+};
+
+&timers1 {
+    status = "okay";
+    st,prescaler = <167>;   /* 168 MHz / (167+1) = 1 MHz tick */
+
+    pwm1: pwm {
+        status = "okay";
+        pinctrl-0 = <&tim1_ch1_pe9 &tim1_ch3_pe13 &tim1_ch4_pe14>;
+        pinctrl-names = "default";
+    };
+};
+
+&timers2 {
+    status = "okay";
+    st,prescaler = <83>;    /* 84 MHz / (83+1) = 1 MHz tick; 32-bit, so 2 s periods fit */
+
+    pwm2: pwm {
+        status = "okay";
+        pinctrl-0 = <&tim2_ch1_pa0 &tim2_ch2_pa1 &tim2_ch3_pa2 &tim2_ch4_pa3>;
+        pinctrl-names = "default";
+    };
+};
+
+/* ------------------------------------------------------------------ */
+/* I2C2: PB10 SCL / PB11 SDA (MCU_SC / MCU_SD), 10k pull-ups R43/R42.  */
+/* Also on header J7.                                                  */
 /* ------------------------------------------------------------------ */
 
 &i2c2 {
-	pinctrl-0 = <&i2c2_scl_pb10 &i2c2_sda_pb11>;
-	pinctrl-names = "default";
-	clock-frequency = <I2C_BITRATE_FAST>;
-	status = "okay";
+    status = "okay";
+    pinctrl-0 = <&i2c2_scl_pb10 &i2c2_sda_pb11>;
+    pinctrl-names = "default";
+    clock-frequency = <I2C_BITRATE_STANDARD>;   /* 100 kHz */
 
-	/* U2 TCA9548A, A2..A0 = GND -> 0x70. nRESET pulled up by R41. */
-	i2c_mux: i2c-mux@70 {
-		compatible = "ti,tca9548a";
-		reg = <0x70>;
-		#address-cells = <1>;
-		#size-cells = <0>;
-		status = "okay";
+    /*
+     * HT16K33: U2 (TCA9548A) is hard-strapped to 0x70, the HT16K33's
+     * default address. If the HT16K33 backpack plugs into J7, bridge its
+     * A0 jumper so it answers at 0x71, otherwise the two collide.
+     */
+    ht16k33: ht16k33@71 {
+        compatible = "holtek,ht16k33";
+        reg = <0x71>;
+    };
 
-		mux_i2c0: mux_i2c@0 {                    /* SD0/SC0(H/T) -> J16 */
-			compatible = "ti,tca9548a-channel";
-			reg = <0>;
-			#address-cells = <1>;
-			#size-cells = <0>;
-			/* add the humidity/temperature sensor on J16 here */
-		};
+    /* U2 TCA9548A, A2..A0 = GND -> 0x70. nRESET pulled up by R41. */
+    i2c_mux: i2c-mux@70 {
+        compatible = "ti,tca9548a";
+        reg = <0x70>;
+        #address-cells = <1>;
+        #size-cells = <0>;
+        status = "okay";
 
-		mux_i2c1: mux_i2c@1 {                    /* SD1/SC1(H/T) -> J17 */
-			compatible = "ti,tca9548a-channel";
-			reg = <1>;
-			#address-cells = <1>;
-			#size-cells = <0>;
-			/* add the humidity/temperature sensor on J17 here */
-		};
-	};
+        mux_i2c0: mux_i2c@0 {                 /* SD0/SC0(H/T) -> J16 */
+            compatible = "ti,tca9548a-channel";
+            reg = <0>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+        };
 
-	/* U3 DS2482-800, AD2..AD0 = GND (R44-R46) -> 0x18 */
-	w1_master: ds2482-800@18 {
-		compatible = "maxim,ds2482-800";
-		reg = <0x18>;
-		#address-cells = <1>;
-		#size-cells = <0>;
-		status = "okay";
+        mux_i2c1: mux_i2c@1 {                 /* SD1/SC1(H/T) -> J17 */
+            compatible = "ti,tca9548a-channel";
+            reg = <1>;
+            #address-cells = <1>;
+            #size-cells = <0>;
+        };
+    };
 
-		w1_ch0: ch@0 {                           /* IO0 (U3.14) S0A -> J12 */
-			compatible = "maxim,ds2482-800-channel";
-			reg = <0>;
-			status = "okay";
-		};
-		w1_ch1: ch@1 {                           /* IO1 (U3.15) S0B -> J18 */
-			compatible = "maxim,ds2482-800-channel";
-			reg = <1>;
-			status = "okay";
-		};
-		w1_ch2: ch@2 {                           /* IO2 (U3.16) S1A -> J13 */
-			compatible = "maxim,ds2482-800-channel";
-			reg = <2>;
-			status = "okay";
-		};
-		w1_ch3: ch@3 {                           /* IO3 (U3.1)  S1B -> J19 */
-			compatible = "maxim,ds2482-800-channel";
-			reg = <3>;
-			status = "okay";
-		};
-		w1_ch4: ch@4 {                           /* IO4 (U3.12) S2A -> J14 */
-			compatible = "maxim,ds2482-800-channel";
-			reg = <4>;
-			status = "okay";
-		};
-		w1_ch5: ch@5 {                           /* IO5 (U3.11) S2B -> J20 */
-			compatible = "maxim,ds2482-800-channel";
-			reg = <5>;
-			status = "okay";
-		};
-		/* IO6, IO7 unused */
-	};
+    /*
+     * DS2482-800 1-Wire bridge (U3). AD straps low (R44-R46) -> I2C 0x18.
+     * Channel 0 (IO0) is the W1 master for the app DS18B20 driver.
+     */
+    ds2482_800: ds2482-800@18 {
+        compatible = "maxim,ds2482-800";
+        reg = <0x18>;
+        status = "okay";
+
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        w1: ch@0 {                             /* IO0 S0A -> J12 */
+            compatible = "maxim,ds2482-800-channel";
+            reg = <0>;
+            status = "okay";
+            /* Needed for reliable rising edges / reads on real cabling. */
+            active-pullup;
+        };
+        w1_1: ch@1 {                           /* IO1 S0B -> J18 */
+            compatible = "maxim,ds2482-800-channel";
+            reg = <1>;
+            status = "okay";
+            active-pullup;
+        };
+        w1_2: ch@2 {                           /* IO2 S1A -> J13 */
+            compatible = "maxim,ds2482-800-channel";
+            reg = <2>;
+            status = "okay";
+            active-pullup;
+        };
+        w1_3: ch@3 {                           /* IO3 S1B -> J19 */
+            compatible = "maxim,ds2482-800-channel";
+            reg = <3>;
+            status = "okay";
+            active-pullup;
+        };
+        w1_4: ch@4 {                           /* IO4 S2A -> J14 */
+            compatible = "maxim,ds2482-800-channel";
+            reg = <4>;
+            status = "okay";
+            active-pullup;
+        };
+        w1_5: ch@5 {                           /* IO5 S2B -> J20 */
+            compatible = "maxim,ds2482-800-channel";
+            reg = <5>;
+            status = "okay";
+            active-pullup;
+        };
+    };
 };
 
 /* ------------------------------------------------------------------ */
-/* SPI3: microSD module on J8                                          */
-/* PC10 SCK, PC11 MISO, PC12 MOSI (AF6); PA15 CS as GPIO               */
+/* SPI3: microSD module on J8. PC10 SCK, PC11 MISO, PC12 MOSI, PA15 CS */
 /* ------------------------------------------------------------------ */
 
 &spi3 {
-	pinctrl-0 = <&spi3_sck_pc10 &spi3_miso_pc11 &spi3_mosi_pc12>;
-	pinctrl-names = "default";
-	cs-gpios = <&gpioa 15 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;   /* pin 77 SD_CS */
-	status = "okay";
+    status = "okay";
+    pinctrl-0 = <&spi3_sck_pc10 &spi3_miso_pc11 &spi3_mosi_pc12>;
+    pinctrl-names = "default";
+    cs-gpios = <&gpioa 15 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;   /* SD_CS */
 
-	sdhc0: sdhc@0 {
-		compatible = "zephyr,sdhc-spi-slot";
-		reg = <0>;
-		spi-max-frequency = <DT_FREQ_M(20)>;  /* SPI3 on APB1: 21 MHz max */
-		status = "okay";
+    sdhc0: sdhc@0 {
+        compatible = "zephyr,sdhc-spi-slot";
+        reg = <0>;
+        spi-max-frequency = <DT_FREQ_M(20)>;
+        status = "okay";
 
-		mmc {
-			compatible = "zephyr,sdmmc-disk";
-			disk-name = "SD";
-			status = "okay";
-		};
-	};
+        mmc {
+            compatible = "zephyr,sdmmc-disk";
+            disk-name = "SD";
+            status = "okay";
+        };
+    };
 };
 
 /* ------------------------------------------------------------------ */
-/* USB OTG FS: PA11 D- / PA12 D+ via USBLC6 (D2) to USB-C1             */
-/* No VBUS sense pin (PA9 is used for START_BTN).                      */
+/* USB OTG FS: PA11 D- / PA12 D+ to USB-C1. No VBUS sense (PA9 = start */
+/* button).                                                            */
 /* ------------------------------------------------------------------ */
 
 &usbotg_fs {
-	pinctrl-0 = <&usb_otg_fs_dm_pa11 &usb_otg_fs_dp_pa12>;
-	pinctrl-names = "default";
-	status = "okay";
+    pinctrl-0 = <&usb_otg_fs_dm_pa11 &usb_otg_fs_dp_pa12>;
+    pinctrl-names = "default";
+    status = "okay";
 };
+
+/* Encoder lines already have 10k pull-ups (R29/R30); kept for parity with the prototype. */
+&tim3_ch1_pc6 { bias-pull-up; };   /* encoder A */
+&tim3_ch2_pc7 { bias-pull-up; };   /* encoder B */
+
+/* ------------------------------------------------------------------ */
+/* Feather cleanup: these Feather peripherals sit on pins this PCB     */
+/* uses for other things. Harmless on a bare custom board too.         */
+/* ------------------------------------------------------------------ */
+
+/ {
+    chosen {
+        /delete-property/ zephyr,console;     /* was usart3 */
+        /delete-property/ zephyr,shell-uart;
+    };
+};
+
+&usart3 { status = "disabled"; };   /* PB10/PB11 -> now I2C2 */
+&i2c1   { status = "disabled"; };   /* PB6/PB7   -> now STEP, DIRECTION(2) */
+&spi1   { status = "disabled"; };   /* PB3-PB5 + PA15 (Feather flash) -> ENABLE, DIRECTION, SD_CS */
+&spi2   { status = "disabled"; };   /* PB13-PB15 -> LEDs and buzzer */
