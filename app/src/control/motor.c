@@ -13,6 +13,8 @@ LOG_MODULE_REGISTER(motor);
 #define PULLEY_TEETH 24.0f
 #define MM_TO_DEG_RATIO 360.0f / (PULLEY_TEETH * BELT_PITCH_MM)
 
+#define H_SUBSTRATE_MM 21.821f
+
 extern mcu_t mcu;
 
 static const struct device *rake_dev = DEVICE_DT_GET(DT_ALIAS(stepper));
@@ -91,8 +93,6 @@ int go_home_rake() {
         k_msleep(10);
     }
 }
-
-#define H_SUBSTRATE_MM 21.821f
 
 inline int32_t lower_angle() {
     return asinf(1.0f-((H_SUBSTRATE_MM-21.821f)/76.12928f)); // Shrey formula

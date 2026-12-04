@@ -12,6 +12,7 @@
 #include "heater.h"
 #include "motor.h"
 #include "ui.h"
+#include "control.h"
 
 LOG_MODULE_REGISTER(main_thread);
 
@@ -29,7 +30,6 @@ mcu_t mcu = {
 const struct device *setpoint = DEVICE_DT_GET(DT_NODELABEL(ht16k33));
 static const struct device *buzzer_dev = DEVICE_DT_GET(DT_NODELABEL(buzzer));
 static const struct pwm_dt_spec fan = PWM_DT_SPEC_GET(DT_ALIAS(fan_pwm));
-static const struct pwm_dt_spec heater = PWM_DT_SPEC_GET(DT_ALIAS(heater_pwm));
 
 int main(void) {
     k_sleep(K_MSEC(3000));
@@ -52,7 +52,7 @@ int main(void) {
 
     int32_t last_pos = dial_get_position();
 
-    init_heater(&heater);
+    //init_heater(&heater);
 
     init_motors();
     mover_stepper_move_mm(10);
@@ -60,21 +60,12 @@ int main(void) {
 
     go_home_rake();
 
-    ui_sequence();
-
     while (1) {
-        //rake_stepper_move_deg(-360);
-        /*
-        int32_t pos = dial_get_position();
-        int32_t delta = pos - last_pos;
-        delta = delta / 2;
-        last_pos = pos;
-        LOG_INF("delta = %d", delta);
-
-        fan_speed = CLAMP(fan_speed + delta, 0, 100);
-        LOG_INF("fan speed = %d", fan_speed);
-        set_fan_percent(&fan, fan_speed);
-        */
+        ui_sequence();
+		if (mcu.bake_start) {
+			control_loop();
+			mcu.bake_start = false;
+		}
         k_sleep(K_MSEC(500));
     }
     

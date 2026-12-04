@@ -95,7 +95,6 @@ int ui_sequence() {
             if (ret) {
                 LOG_INF("bake started during editing.");
                 mcu.bake_start = true;
-
                 return 0;
             }
             LOG_INF("done editing %s", cata_names[current_cata]);

@@ -1,0 +1,13 @@
+# Enable MPU
+CONFIG_ARM_MPU=y
+
+# Enable HW stack protection
+CONFIG_HW_STACK_PROTECTION=y
+
+# No UART on this PCB: console comes from the cdc-acm-console snippet
+# (USB-C) or RTT over the SWD header.
+CONFIG_SERIAL=y
+
+CONFIG_GPIO=y
+CONFIG_PINCTRL=y
+CONFIG_CLOCK_CONTROL=y
