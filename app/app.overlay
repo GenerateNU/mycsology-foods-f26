@@ -471,3 +471,6 @@
 &i2c1   { status = "disabled"; };   /* PB6/PB7   -> now STEP, DIRECTION(2) */
 &spi1   { status = "disabled"; };   /* PB3-PB5 + PA15 (Feather flash) -> ENABLE, DIRECTION, SD_CS */
 &spi2   { status = "disabled"; };   /* PB13-PB15 -> LEDs and buzzer */
+&tim3_ch1_pa6 { bias-pull-up; };   /* A2: encoder A */
+&tim3_ch2_pa7 { bias-pull-up; };   /* A3: encoder B */
+
