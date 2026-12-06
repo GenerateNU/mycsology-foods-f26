@@ -6,10 +6,10 @@ LOG_MODULE_REGISTER(heater);
 
 //static const struct pwm_dt_spec heater = PWM_DT_SPEC_GET(DT_ALIAS(heater_pwm));
 
-static const struct pwm_dt_spec h1;
-static const struct pwm_dt_spec h2;
-static const struct pwm_dt_spec h3;
-static const struct pwm_dt_spec h4;
+static const struct pwm_dt_spec h1 = PWM_DT_SPEC_GET(DT_NODELABEL(heater_pwm));
+static const struct pwm_dt_spec h2 = PWM_DT_SPEC_GET(DT_NODELABEL(heater2_pwm));
+static const struct pwm_dt_spec h3 = PWM_DT_SPEC_GET(DT_NODELABEL(heater3_pwm));
+static const struct pwm_dt_spec h4 = PWM_DT_SPEC_GET(DT_NODELABEL(heater4_pwm));
 
 
 
@@ -40,5 +40,6 @@ int set_all_heater_percents(uint8_t pct) {
         set_heater_percent(&h2, pct) || 
         set_heater_percent(&h3, pct) || 
         set_heater_percent(&h4, pct);
+    LOG_INF("Set heaters to %d %%", pct);
     return ret;
 }

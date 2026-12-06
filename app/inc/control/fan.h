@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <zephyr/drivers/pwm.h>
 
-int init_fan(const struct pwm_dt_spec *dev);
+int init_all_fans();
 int set_humid_fan_percent(uint8_t pct);
 int set_vent_fan_percent(uint8_t pct);
 int set_convection_fan_percent(uint8_t pct);
