@@ -1,0 +1,6 @@
+board:
+  name: mycology_foods_controller
+  full_name: Mycology Foods Controller (STM32F405VGT6)
+  vendor: mycology
+  socs:
+    - name: stm32f405xx

@@ -1,0 +1,131 @@
+/*
+ * Mycology Foods controller — sensors + SPI microSD (Altium netlist).
+ *
+ * I2C2 PB10/PB11: TCA9548A + DS2482-800 (+ display on same nets — see blocker)
+ * SPI3 PC10/11/12, CS PA15, CD PD0
+ */
+
+&i2c2 {
+	status = "okay";
+	clock-frequency = <I2C_BITRATE_STANDARD>;
+
+	/*
+	 * BLOCKER (HW): netlist ties SSD_* to the same PB10/PB11 as SENS_*.
+	 * TCA9548A and HT16K33 both want 0x70. Keep display disabled here until
+	 * address/strap or a second I2C bus is fixed in hardware.
+	 */
+	ht16k33: ht16k33@70 {
+		compatible = "holtek,ht16k33";
+		reg = <0x70>;
+		status = "disabled";
+	};
+
+	/* Optional direct SHT30 on the parent bus (none on PCB); keeps DT label. */
+	sht30: sht30@44 {
+		compatible = "sensirion,sht3xd";
+		reg = <0x44>;
+		status = "disabled";
+	};
+
+	tca9548a: tca9548a@70 {
+		compatible = "ti,tca9548a";
+		reg = <0x70>;
+		status = "okay";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		i2c-mux-idle-disconnect;
+
+		mux_i2c_0: mux_i2c@0 {
+			reg = <0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			sht30_0: sht30@44 {
+				compatible = "sensirion,sht3xd";
+				reg = <0x44>;
+			};
+		};
+
+		mux_i2c_1: mux_i2c@1 {
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			sht30_1: sht30@44 {
+				compatible = "sensirion,sht3xd";
+				reg = <0x44>;
+			};
+		};
+	};
+
+	ds2482_800: ds2482-800@18 {
+		compatible = "maxim,ds2482-800";
+		reg = <0x18>;
+		status = "okay";
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		w1_0: w1: ch@0 {
+			compatible = "maxim,ds2482-800-channel";
+			reg = <0>;
+			status = "okay";
+			active-pullup;
+		};
+		w1_1: ch@1 {
+			compatible = "maxim,ds2482-800-channel";
+			reg = <1>;
+			status = "okay";
+			active-pullup;
+		};
+		w1_2: ch@2 {
+			compatible = "maxim,ds2482-800-channel";
+			reg = <2>;
+			status = "okay";
+			active-pullup;
+		};
+		w1_3: ch@3 {
+			compatible = "maxim,ds2482-800-channel";
+			reg = <3>;
+			status = "okay";
+			active-pullup;
+		};
+		w1_4: ch@4 {
+			compatible = "maxim,ds2482-800-channel";
+			reg = <4>;
+			status = "okay";
+			active-pullup;
+		};
+		w1_5: ch@5 {
+			compatible = "maxim,ds2482-800-channel";
+			reg = <5>;
+			status = "okay";
+			active-pullup;
+		};
+	};
+};
+
+&spi3 {
+	status = "okay";
+	pinctrl-0 = <&spi3_sck_pc10 &spi3_miso_pc11 &spi3_mosi_pc12>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpioa 15 GPIO_ACTIVE_LOW>;
+
+	sdhc0: sdhc@0 {
+		compatible = "zephyr,sdhc-spi-slot";
+		reg = <0>;
+		status = "okay";
+		spi-max-frequency = <1000000>;
+
+		mmc {
+			compatible = "zephyr,sdmmc-disk";
+			disk-name = "SD";
+			status = "okay";
+		};
+	};
+};
+
+&spi3_miso_pc11 {
+	/delete-property/ bias-pull-down;
+	bias-pull-up;
+};

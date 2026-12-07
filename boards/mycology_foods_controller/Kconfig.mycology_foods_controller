@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config BOARD_MYCOLOGY_FOODS_CONTROLLER
+	select SOC_STM32F405XX
