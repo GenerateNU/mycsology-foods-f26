@@ -30,6 +30,11 @@ LOG_MODULE_REGISTER(logger, LOG_LEVEL_INF);
 #define LOG_BURST_INTERVAL_MS 1000
 #define LOG_CYCLE_INTERVAL_MS (60 * 1000)
 
+/* FatFS + snprintk need a fair amount of stack (main used 4 KB for this code) */
+#define LOGGER_STACK_SIZE 4096
+/* Preemptible, lower priority than main (0), so the UI / control loop always wins */
+#define LOGGER_PRIORITY   K_PRIO_PREEMPT(7)
+
 /* One round of sensor readings. A value is only meaningful when its _ok flag is set. */
 struct sample {
 	struct sht30_sample sht[SHT30_COUNT];
@@ -111,7 +116,14 @@ static struct {
 	bool running;    /* between logger_init() and logger_stop() */
 } lg;
 
-void logger_init(void)
+/* Serializes logger_poll() (logger thread) and logger_stop() (any thread) */
+static K_MUTEX_DEFINE(lg_lock);
+
+K_THREAD_STACK_DEFINE(logger_stack, LOGGER_STACK_SIZE);
+static struct k_thread logger_thread;
+static bool logger_started;
+
+static void logger_init(void)
 {
 	int ret;
 	int len;
@@ -163,7 +175,13 @@ static void log_sample_rtt(const struct sample *smp)
 		ds_mask);
 }
 
-int32_t logger_poll(void)
+/*
+ * One poll: reads every sensor once and logs the line. Does not sleep.
+ * Caller holds lg_lock.
+ *
+ * @return ms until the next poll is due (0 if already due), or -1 if stopped.
+ */
+static int32_t logger_poll(void)
 {
 	if (!lg.running) {
 		return -1;
@@ -206,7 +224,9 @@ int32_t logger_poll(void)
 
 void logger_stop(void)
 {
+	k_mutex_lock(&lg_lock, K_FOREVER);
 	if (!lg.running) {
+		k_mutex_unlock(&lg_lock);
 		return;
 	}
 
@@ -224,4 +244,38 @@ void logger_stop(void)
 	LOG_INF("logging stopped (run %u, %u samples)", lg.run, lg.seq);
 	lg.sd_ready = false;
 	lg.running = false;
+	k_mutex_unlock(&lg_lock);
+}
+
+static void logger_thread_fn(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	k_mutex_lock(&lg_lock, K_FOREVER);
+	logger_init();
+	k_mutex_unlock(&lg_lock);
+
+	while (1) {
+		k_mutex_lock(&lg_lock, K_FOREVER);
+		int32_t wait_ms = logger_poll();
+		k_mutex_unlock(&lg_lock);
+
+		/* -1 = stopped: idle (cheap) */
+		k_msleep(wait_ms >= 0 ? wait_ms : 1000);
+	}
+}
+
+void logger_start(void)
+{
+	if (logger_started) {
+		return;
+	}
+	logger_started = true;
+
+	k_thread_create(&logger_thread, logger_stack, K_THREAD_STACK_SIZEOF(logger_stack),
+			logger_thread_fn, NULL, NULL, NULL,
+			LOGGER_PRIORITY, 0, K_NO_WAIT);
+	k_thread_name_set(&logger_thread, "logger");
 }

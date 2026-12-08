@@ -340,17 +340,16 @@
      *   display 1: bridge A0      -> 0x71
      *   display 2: bridge A1      -> 0x72
      */
-    /* Disabled for sensor bring-up: same I2C2 as mux/DS2482; no displays wired. */
     ht16k33_1: ht16k33@71 {
         compatible = "holtek,ht16k33";
         reg = <0x71>;
-        status = "disabled";
+        status = "okay";
     };
 
     ht16k33_2: ht16k33@72 {
         compatible = "holtek,ht16k33";
         reg = <0x72>;
-        status = "disabled";
+        status = "okay";
     };
 
     /* U2 TCA9548A, A2..A0 = GND -> 0x70. nRESET pulled up by R41. */
