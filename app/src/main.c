@@ -53,6 +53,7 @@ int main(void) {
 			buzzer_play_tune(confirm_tune, 2);
 			control_loop();
 			mcu.bake_start = false;
+			toggle_bake_light();
 		}
         k_sleep(K_MSEC(500));
     }

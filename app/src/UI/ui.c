@@ -51,6 +51,7 @@ static int toggle_mix_light() {
     return gpio_pin_configure_dt(&mix_led, (mcu.mix_start)? GPIO_OUTPUT_ACTIVE : GPIO_OUTPUT_INACTIVE);
 }
 
+#define TIME_MIN_MINUTES 1
 #define TIME_MAX_MINUTES 5999   /* 99:59 */
 #define PERCENT_MAX      100
 
@@ -67,7 +68,12 @@ static float cata_step(ui_state_t cata) {
     }
 }
 
-/* Upper limit for a setpoint (lower limit is 0 for all) */
+/* Lower limit for a setpoint */
+static float cata_min(ui_state_t cata) {
+    return (cata == TIME) ? TIME_MIN_MINUTES : 0.0f;
+}
+
+/* Upper limit for a setpoint */
 static float cata_max(ui_state_t cata) {
     switch (cata) {
         case TIME:
@@ -130,6 +136,72 @@ static void set_cata_led(ui_state_t cata, int value) {
     }
 }
 
+/* Moves the selected category by the dial's delta and updates the category LEDs */
+static void ui_handle_dial(int32_t *last_pos) {
+    int32_t delta = dial_delta(last_pos);
+
+    if (delta != 0) {
+        set_cata_led(mcu.cata_state, 0);
+        int next = ((int)mcu.cata_state + delta) % NUM_UI_STATES;
+        if (next < 0) {
+            next += NUM_UI_STATES;
+        }
+        mcu.cata_state = (ui_state_t)next;
+        set_cata_led(mcu.cata_state, 1);
+        LOG_INF("dial delta=%d -> category %s", delta, cata_names[mcu.cata_state]);
+    }
+}
+
+/* Shows the selected category's current value and setpoint */
+static void ui_refresh_displays(void) {
+    show_value(current_seven_seg, "current", mcu.current_values[mcu.cata_state]);
+    show_value(setpoint_seven_seg, "setpoint", mcu.set_points[mcu.cata_state]);
+}
+
+/* Drops any pending button presses so they don't act later */
+static void ui_clear_button_events(void) {
+    button_pressed(BTN_START);
+    button_pressed(BTN_MIX);
+    button_pressed(BTN_UI);
+}
+
+#define BAKE_STOP_HOLD_MS 3000
+
+static int32_t bake_last_pos;
+static int64_t start_hold_ms; /* 0 = START not being held */
+
+void ui_bake_begin(void) {
+    bake_last_pos = dial_get_position();
+    start_hold_ms = 0;
+    ui_clear_button_events();
+}
+
+int ui_bake_tick(void) {
+    /* no editing / mixing / restarting during the bake */
+    ui_clear_button_events();
+
+    if (button_is_down(BTN_START)) {
+        int64_t now = k_uptime_get();
+        if (start_hold_ms == 0) {
+            start_hold_ms = now;
+        } else if (now - start_hold_ms >= BAKE_STOP_HOLD_MS) {
+            LOG_INF("START held %d ms, stopping bake.", BAKE_STOP_HOLD_MS);
+            start_hold_ms = 0;
+            return UI_BAKE_STOP;
+        }
+    } else {
+        start_hold_ms = 0;
+    }
+
+    ui_handle_dial(&bake_last_pos);
+    ui_refresh_displays();
+    return 0;
+}
+
+void ui_bake_end(void) {
+    ui_clear_button_events();
+}
+
 int ui_sequence() {
     LOG_INF("UI sequence start");
     if (current_seven_seg == NULL) {
@@ -144,7 +216,7 @@ int ui_sequence() {
     }
 
     init_all_leds();
-    set_cata_led(0, 1);
+    set_cata_led(mcu.cata_state, 1);
     int32_t last_pos = dial_get_position();
 
     while (1) {
@@ -176,25 +248,13 @@ int ui_sequence() {
                 LOG_INF("mix started during editing.");
                 toggle_mix_light();
                 rake_motion();
+                toggle_mix_light();
             }
             LOG_INF("done editing %s", cata_names[mcu.cata_state]);
         }
 
-        int32_t delta = dial_delta(&last_pos);
-        
-        if (delta != 0) {
-            set_cata_led(mcu.cata_state, 0);
-            int next = ((int)mcu.cata_state + delta) % NUM_UI_STATES;
-            if (next < 0) {
-                next += NUM_UI_STATES;
-            }
-            mcu.cata_state = (ui_state_t)next;
-            set_cata_led(mcu.cata_state, 1);
-            LOG_INF("dial delta=%d -> category %s", delta, cata_names[mcu.cata_state]);
-        }
-
-        show_value(current_seven_seg, "current", mcu.current_values[mcu.cata_state]);
-        show_value(setpoint_seven_seg, "setpoint", mcu.set_points[mcu.cata_state]);
+        ui_handle_dial(&last_pos);
+        ui_refresh_displays();
 
         k_sleep(K_MSEC(100));
     }
@@ -202,13 +262,14 @@ int ui_sequence() {
 
 static int edit_cata(ui_state_t cata, int32_t *last_pos) {
     const float step = cata_step(cata);
+    const float min = cata_min(cata);
     const float max = cata_max(cata);
     float current_value = mcu.set_points[cata];
     if (step >= 1.0f) {
         /* whole-number categories: start on an integer so +1 steps stay exact */
         current_value = roundf(current_value);
     }
-    current_value = CLAMP(current_value, 0.0f, max);
+    current_value = CLAMP(current_value, min, max);
     int64_t last_change = 0;
     while(1) {
         if (button_pressed(BTN_START)) {
@@ -228,7 +289,7 @@ static int edit_cata(ui_state_t cata, int32_t *last_pos) {
         }
         int32_t delta = dial_delta(last_pos);
         current_value += step * delta;
-        current_value = CLAMP(current_value, 0.0f, max);
+        current_value = CLAMP(current_value, min, max);
 
         // on for 500 ms, off for 500 ms
         if (delta != 0) {

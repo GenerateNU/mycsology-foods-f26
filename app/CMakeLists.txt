@@ -22,6 +22,7 @@ target_sources(app PRIVATE
     src/sensors/sht30.c
     src/sensors/sht30_history.c
     src/sensors/ds18b20.c
+    src/sensors/sensors.c
     src/control/fan.c
     src/control/heater.c
     src/control/motor.c

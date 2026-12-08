@@ -81,6 +81,27 @@ bool button_pressed(enum button_event btn) {
 }
 
 /**
+ * @brief Reads the live (non-debounced) level of a button
+ * 
+ * @param btn which button to read
+ * @return true while the button is held down; false if released or not in devicetree
+ */
+bool button_is_down(enum button_event btn) {
+    const struct gpio_dt_spec *spec;
+
+    switch (btn) {
+        case BTN_START: spec = &start_button; break;
+        case BTN_MIX:   spec = &mix_button;   break;
+        case BTN_UI:    spec = &ui_button;    break;
+        default:        return false;
+    }
+    if (spec->port == NULL) {
+        return false;
+    }
+    return gpio_pin_get_dt(spec) == 1;
+}
+
+/**
  * @brief led init for testing, TODO: move later
  * 
  * @return int 
