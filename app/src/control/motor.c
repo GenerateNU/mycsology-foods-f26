@@ -68,6 +68,7 @@ int go_home_mover() {
     stepper_ctrl_run(move_dev, STEPPER_CTRL_DIRECTION_POSITIVE);
     bool prev_ls_state = mcu.limit_switch_state;
     while(prev_ls_state == mcu.limit_switch_state) {
+        LOG_INF("Limit switch not reached yet.");
         k_sleep(K_MSEC(10));
     }
     stepper_ctrl_stop(move_dev);

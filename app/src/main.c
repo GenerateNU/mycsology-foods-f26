@@ -27,42 +27,30 @@ mcu_t mcu = {
     .bake_start = false 
 };
 
-const struct device *setpoint = DEVICE_DT_GET(DT_NODELABEL(ht16k33));
-static const struct device *buzzer_dev = DEVICE_DT_GET(DT_NODELABEL(buzzer));
 static const struct pwm_dt_spec fan = PWM_DT_SPEC_GET(DT_ALIAS(fan_pwm));
 
 int main(void) {
     k_sleep(K_MSEC(3000));
 
-    clear_seven_seg(setpoint);
-    display_seven_seg(setpoint, "belo.");
+    // clear_seven_seg(setpoint);
+    // display_seven_seg(setpoint, "belo.");
     // Should display: belo.
-
-    buzzer_play_tune(buzzer_dev, done_tune, 4);
     // Should play done tune.
 
     init_all_buttons();
     init_limit_switch();
-
-    if (init_dial() != 0) {
-        return -1;
-    }
-
-    init_fan(&fan);
-
-    int32_t last_pos = dial_get_position();
-
-    //init_heater(&heater);
-
-    init_motors();
-    mover_stepper_move_mm(10);
-    //rake_motion();
-
-    go_home_rake();
+	init_all_heaters();
+	init_motors();
+	init_dial();
+    init_all_fans();
+    
+    set_convection_fan_percent(50);
 
     while (1) {
         ui_sequence();
 		if (mcu.bake_start) {
+			toggle_bake_light();
+			buzzer_play_tune(confirm_tune, 2);
 			control_loop();
 			mcu.bake_start = false;
 		}

@@ -17,7 +17,7 @@ if [[ -z "$OPENOCD" ]]; then
 	[[ -n "$OPENOCD" ]] || OPENOCD="$(command -v openocd)"
 fi
 SCRIPTS="$(dirname "$(dirname "$OPENOCD")")/share/openocd/scripts"
-BOARD_CFG="$ROOT/zephyr/boards/adafruit/feather_stm32f405/support/openocd.cfg"
+BOARD_CFG="$ROOT/app/boards/generate/mycsology_main/support/openocd.cfg"
 
 # Without --reset, attach to the running app (works because DEBUG_SLEEP_STOP keeps debug access alive).
 RESET_CFG="reset_config srst_only srst_nogate"

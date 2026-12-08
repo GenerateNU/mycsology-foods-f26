@@ -7,17 +7,7 @@
 #include "seven_seg.h"
 #include <stdio.h>
 
-typedef enum {
-    SUBSTRATE_LEVEL,
-    TIME,
-    HUMIDITY,
-    SUBSTRATE_TEMP,
-    CHAMBER_TEMP,
-    FAN_SPEED,
-    AUTO,
-    NUM_UI_STATES
-} ui_state_t;
-
 int32_t dial_delta(int32_t *last_pos);
 int ui_sequence();
+int toggle_bake_light();
 
