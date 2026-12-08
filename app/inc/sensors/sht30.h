@@ -36,6 +36,16 @@ struct sht30_sample {
 };
 
 /**
+ * Soft-reset the SHT30 so it starts from a known state.
+ *
+ * Without this, a sensor left mid-transaction across a power or debug reset
+ * ACKs its address but NACKs measurement commands.
+ *
+ * @return 0 on success, negative errno on failure
+ */
+int sht30_init(const struct i2c_dt_spec *i2c);
+
+/**
  * Take one measurement from the SHT30.
  *
  * @param i2c   DeviceTree I2C spec for this sensor (address + bus)

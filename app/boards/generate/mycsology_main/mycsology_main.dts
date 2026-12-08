@@ -1,0 +1,53 @@
+/*
+ * Mycsology Foods main PCB: STM32F405VGT6 (LQFP100), 8 MHz HSE crystal (Y1).
+ *
+ * This file only describes the MCU, clocks and USB. Everything wired on
+ * the PCB (fans, heaters, steppers, sensors, UI) lives in app/app.overlay.
+ */
+
+/dts-v1/;
+#include <st/f4/stm32f405Xg.dtsi>
+#include <st/f4/stm32f405vgtx-pinctrl.dtsi>
+
+/ {
+	model = "Mycsology Foods Main PCB";
+	compatible = "st,stm32f405";
+
+	chosen {
+		zephyr,sram = &sram0;
+		zephyr,flash = &flash0;
+		zephyr,dtcm = &ccm0;
+	};
+};
+
+/* 8 MHz HSE / M(8) = 1 MHz -> x N(336) = 336 MHz VCO
+ *   /P(2) = 168 MHz SYSCLK, /Q(7) = 48 MHz USB
+ */
+&clk_hse {
+	clock-frequency = <DT_FREQ_M(8)>;
+	status = "okay";
+};
+
+&pll {
+	div-m = <8>;
+	mul-n = <336>;
+	div-p = <2>;
+	div-q = <7>;
+	clocks = <&clk_hse>;
+	status = "okay";
+};
+
+&rcc {
+	clocks = <&pll>;
+	clock-frequency = <DT_FREQ_M(168)>;
+	ahb-prescaler = <1>;
+	apb1-prescaler = <4>;   /* 42 MHz, APB1 timers 84 MHz  */
+	apb2-prescaler = <2>;   /* 84 MHz, APB2 timers 168 MHz */
+};
+
+/* USB-C1, device only. Label required by the cdc-acm-console snippet. */
+zephyr_udc0: &usbotg_fs {
+	pinctrl-0 = <&usb_otg_fs_dm_pa11 &usb_otg_fs_dp_pa12>;
+	pinctrl-names = "default";
+	status = "okay";
+};

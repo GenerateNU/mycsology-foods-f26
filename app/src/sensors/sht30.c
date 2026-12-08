@@ -32,6 +32,28 @@ static uint8_t sht30_crc8(const uint8_t *data, size_t len)
 	}
 	return crc;
 }
+int sht30_init(const struct i2c_dt_spec *i2c)
+{
+	static const uint8_t soft_reset[] = { 0x30, 0xA2 };
+
+	if (i2c == NULL) {
+		return -EINVAL;
+	}
+	if (!i2c_is_ready_dt(i2c)) {
+		LOG_ERR("I2C bus not ready");
+		return -ENODEV;
+	}
+
+	int err = i2c_write_dt(i2c, soft_reset, sizeof(soft_reset));
+	if (err < 0) {
+		return err;
+	}
+
+	/* Datasheet: soft reset takes up to 1.5 ms. */
+	k_msleep(2);
+	return 0;
+}
+
 int sht30_read(const struct i2c_dt_spec *i2c,
 	       enum sht30_repeatability rep,
 	       struct sht30_sample *out)
@@ -79,13 +101,13 @@ int sht30_read(const struct i2c_dt_spec *i2c,
 	uint32_t wait_ms;
 	switch (rep){
 	case SHT30_REPEAT_HIGH:
-		wait_ms = 14;
+		wait_ms = 16;
 		break;
 	case SHT30_REPEAT_MEDIUM:
-		wait_ms = 5;
+		wait_ms = 6;
 		break;
 	case SHT30_REPEAT_LOW:
-		wait_ms = 3;
+		wait_ms = 4;
 		break;
 	default:
 		LOG_ERR("Invalid repeatability");

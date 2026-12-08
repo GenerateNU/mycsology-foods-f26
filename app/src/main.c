@@ -4,7 +4,37 @@
 
 LOG_MODULE_REGISTER(main_thread);
 
-#if 0  /* UI firmware — disabled while testing SD + SHT30. Set back to 1 to restore the UI main. */
+#if 0  /* PC0 DEBUG_LED blink — set to 1 for LED test; 0 = SD logger */
+#include <zephyr/drivers/gpio.h>
+
+/* Jake overlay: debug_led on PC0, aliased as led0 */
+static const struct gpio_dt_spec blink_led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
+
+int main(void)
+{
+	int ret;
+
+	if (!gpio_is_ready_dt(&blink_led)) {
+		LOG_ERR("DEBUG_LED (PC0) GPIO not ready");
+		return -1;
+	}
+
+	ret = gpio_pin_configure_dt(&blink_led, GPIO_OUTPUT_INACTIVE);
+	if (ret != 0) {
+		LOG_ERR("DEBUG_LED configure failed: %d", ret);
+		return ret;
+	}
+
+	LOG_INF("DEBUG_LED blink on PC0 (500 ms)");
+	while (1) {
+		gpio_pin_toggle_dt(&blink_led);
+		k_msleep(500);
+	}
+
+	return 0;
+}
+
+#elif 0  /* UI firmware — disabled while testing SD + SHT30. Set back to 1 to restore the UI main. */
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/pwm.h>
@@ -82,8 +112,7 @@ int main(void) {
     return 0;
 }
 
-#endif
-
+#else
 /*
  * SD JSONL logger (SPI breakout) + SHT30s + DS18B20s.
  *
@@ -98,6 +127,7 @@ int main(void) {
  * sht2: mux ch1
  * ds_tN: DS2482-800 channel N-1 (Skip ROM, one probe per channel)
  */
+#include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/fs/fs.h>
 #include <ff.h>
@@ -126,7 +156,7 @@ static struct fs_mount_t sd_mp = {
 	.mnt_point = SD_MOUNT_PT,
 };
 
-#if DT_NODE_HAS_STATUS(DT_NODELABEL(sht30), okay)
+#if DT_NODE_EXISTS(DT_NODELABEL(sht30))
 static const struct i2c_dt_spec sht30_direct =
 	I2C_DT_SPEC_GET(DT_NODELABEL(sht30));
 #define SHT30_HAS_DIRECT 1
@@ -362,57 +392,60 @@ int main(void)
 {
 	char path[20];
 	char line[384];
-	uint32_t run;
+	uint32_t run = 0;
 	uint32_t seq = 0;
 	int64_t t0;
 	int len;
-	int ret;
+	int ret = -EIO;
 	bool in_burst = true;
+	bool sd_ready = false;
 
 	k_sleep(K_MSEC(1000));
 	LOG_INF("SD run logger (SHT30 x2 + DS18 x6) starting");
 
-	ret = fs_mount(&sd_mp);
-	if (ret != 0) {
-		LOG_ERR("SD mount failed: %d", ret);
-		return -1;
-	}
-	LOG_INF("SD mounted at %s", SD_MOUNT_PT);
+	(void)sht30_init(&sht30_mux0);
+	(void)sht30_init(&sht30_mux1);
 
-	ret = sd_read_run_next(&run);
-	if (ret != 0) {
-		LOG_ERR("read %s failed: %d", SD_RUN_NEXT_PATH, ret);
-		return -1;
-	}
-
-	len = snprintk(path, sizeof(path), "%s/RUN%05u.TXT", SD_MOUNT_PT, run);
-	if (len <= 0 || len >= (int)sizeof(path)) {
-		LOG_ERR("run path too long");
-		return -1;
+	for (int attempt = 1; attempt <= 3; attempt++) {
+		ret = fs_mount(&sd_mp);
+		if (ret == 0) {
+			break;
+		}
+		LOG_WRN("SD mount attempt %d/3 failed: %d", attempt, ret);
+		k_msleep(500);
 	}
 
-	ret = sd_write_run_next(run + 1);
 	if (ret != 0) {
-		LOG_ERR("write %s failed: %d", SD_RUN_NEXT_PATH, ret);
-		return -1;
-	}
+		LOG_ERR("SD mount failed (%d) — continuing with RTT sensor output only", ret);
+	} else {
+		LOG_INF("SD mounted at %s", SD_MOUNT_PT);
 
-	len = snprintk(line, sizeof(line),
-		       "{\"v\":1,\"type\":\"run_start\",\"run\":%u,"
-		       "\"burst_ms\":%u,\"cycle_ms\":%u,\"duration_ms\":%llu,"
-		       "\"sht30\":2,\"ds18b20\":6}\n",
-		       run, LOG_BURST_MS, LOG_CYCLE_INTERVAL_MS,
-		       (unsigned long long)LOG_RUN_DURATION_MS);
-	if (len <= 0 || len >= (int)sizeof(line)) {
-		LOG_ERR("header snprintf failed");
-		return -1;
+		ret = sd_read_run_next(&run);
+		if (ret != 0) {
+			LOG_ERR("read %s failed: %d", SD_RUN_NEXT_PATH, ret);
+		} else {
+			len = snprintk(path, sizeof(path), "%s/RUN%05u.TXT", SD_MOUNT_PT, run);
+			if (len <= 0 || len >= (int)sizeof(path)) {
+				LOG_ERR("run path too long");
+			} else if (sd_write_run_next(run + 1) != 0) {
+				LOG_ERR("write %s failed", SD_RUN_NEXT_PATH);
+			} else {
+				len = snprintk(line, sizeof(line),
+					       "{\"v\":1,\"type\":\"run_start\",\"run\":%u,"
+					       "\"burst_ms\":%u,\"cycle_ms\":%u,\"duration_ms\":%llu,"
+					       "\"sht30\":2,\"ds18b20\":6}\n",
+					       run, LOG_BURST_MS, LOG_CYCLE_INTERVAL_MS,
+					       (unsigned long long)LOG_RUN_DURATION_MS);
+				if (len > 0 && len < (int)sizeof(line) &&
+				    sd_append_line(path, line, len) == 0) {
+					sd_ready = true;
+					LOG_INF("logging to %s (run %u)", path, run);
+				} else {
+					LOG_ERR("create %s failed", path);
+				}
+			}
+		}
 	}
-	ret = sd_append_line(path, line, len);
-	if (ret != 0) {
-		LOG_ERR("create %s failed: %d", path, ret);
-		return -1;
-	}
-	LOG_INF("logging to %s (run %u)", path, run);
 
 	t0 = k_uptime_get();
 
@@ -425,12 +458,14 @@ int main(void)
 		int64_t used_ms;
 
 		if (elapsed >= (int64_t)LOG_RUN_DURATION_MS) {
-			len = snprintk(line, sizeof(line),
-				       "{\"v\":1,\"type\":\"run_end\",\"run\":%u,"
-				       "\"seq\":%u,\"ms\":%lld}\n",
-				       run, seq, (long long)elapsed);
-			if (len > 0 && len < (int)sizeof(line)) {
-				(void)sd_append_line(path, line, len);
+			if (sd_ready) {
+				len = snprintk(line, sizeof(line),
+					       "{\"v\":1,\"type\":\"run_end\",\"run\":%u,"
+					       "\"seq\":%u,\"ms\":%lld}\n",
+					       run, seq, (long long)elapsed);
+				if (len > 0 && len < (int)sizeof(line)) {
+					(void)sd_append_line(path, line, len);
+				}
 			}
 			LOG_INF("72 h cycle complete (run %u, %u samples)", run, seq);
 			break;
@@ -452,15 +487,30 @@ int main(void)
 		if (len < 0) {
 			LOG_ERR("sample format failed: %d", len);
 		} else {
-			ret = sd_append_line(path, line, len);
-			if (ret != 0) {
-				LOG_ERR("fs append %s failed: %d", path, ret);
-			} else {
-				LOG_INF("logged seq=%u sht1=%s ds1=%s", seq,
-					sht_t1.ok ? "ok" : "null",
-					ds[0].ok ? "ok" : "null");
-				seq++;
+			if (sd_ready) {
+				ret = sd_append_line(path, line, len);
+				if (ret != 0) {
+					LOG_ERR("fs append %s failed: %d", path, ret);
+				}
 			}
+			LOG_INF("%s seq=%u sht1=%s(%d,%d) sht2=%s(%d,%d) ds=[%d,%d,%d,%d,%d,%d] ok=0x%02x",
+				sd_ready ? "logged" : "rtt", seq,
+				sht_t1.ok ? "ok" : "null",
+				sht_t1.ok ? sht_t1.v : 0,
+				sht_rh1.ok ? sht_rh1.v : 0,
+				sht_t2.ok ? "ok" : "null",
+				sht_t2.ok ? sht_t2.v : 0,
+				sht_rh2.ok ? sht_rh2.v : 0,
+				ds[0].ok ? ds[0].v : 0,
+				ds[1].ok ? ds[1].v : 0,
+				ds[2].ok ? ds[2].v : 0,
+				ds[3].ok ? ds[3].v : 0,
+				ds[4].ok ? ds[4].v : 0,
+				ds[5].ok ? ds[5].v : 0,
+				(ds[0].ok ? 0x01 : 0) | (ds[1].ok ? 0x02 : 0) |
+				(ds[2].ok ? 0x04 : 0) | (ds[3].ok ? 0x08 : 0) |
+				(ds[4].ok ? 0x10 : 0) | (ds[5].ok ? 0x20 : 0));
+			seq++;
 		}
 
 		period_ms = in_burst ? LOG_BURST_INTERVAL_MS : LOG_CYCLE_INTERVAL_MS;
@@ -580,3 +630,5 @@ int main(void)
 	return 0;
 }
 #endif
+
+#endif /* blink / UI / SD logger */
