@@ -1,0 +1,16 @@
+identifier: mycology_foods_controller
+name: Mycology Foods Controller
+type: mcu
+arch: arm
+toolchain:
+  - zephyr
+  - gnuarmemb
+ram: 128
+flash: 1024
+supported:
+  - gpio
+  - i2c
+  - spi
+  - usb_device
+  - watchdog
+vendor: mycology

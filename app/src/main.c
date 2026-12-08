@@ -1,8 +1,43 @@
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
+#include <zephyr/logging/log.h>
+
+LOG_MODULE_REGISTER(main_thread);
+
+#if 0  /* PC0 DEBUG_LED blink — set to 1 for LED test; 0 = SD logger */
+#include <zephyr/drivers/gpio.h>
+
+/* Jake overlay: debug_led on PC0, aliased as led0 */
+static const struct gpio_dt_spec blink_led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
+
+int main(void)
+{
+	int ret;
+
+	if (!gpio_is_ready_dt(&blink_led)) {
+		LOG_ERR("DEBUG_LED (PC0) GPIO not ready");
+		return -1;
+	}
+
+	ret = gpio_pin_configure_dt(&blink_led, GPIO_OUTPUT_INACTIVE);
+	if (ret != 0) {
+		LOG_ERR("DEBUG_LED configure failed: %d", ret);
+		return ret;
+	}
+
+	LOG_INF("DEBUG_LED blink on PC0 (500 ms)");
+	while (1) {
+		gpio_pin_toggle_dt(&blink_led);
+		k_msleep(500);
+	}
+
+	return 0;
+}
+
+#elif 0  /* UI firmware — disabled while testing SD + SHT30. Set back to 1 to restore the UI main. */
+
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/pwm.h>
-
 #include "types.h"
 #include "seven_seg.h"
 #include "buzzer.h"
@@ -13,8 +48,6 @@
 #include "motor.h"
 #include "ui.h"
 #include "control.h"
-
-LOG_MODULE_REGISTER(main_thread);
 
 float default_set_points[7] = {1, 2, 3, 4, 5, 6, 7};
 float default_current_values[7] = {-1, -1, -1, -1, -1, -1, -1};
@@ -59,6 +92,32 @@ int main(void) {
     return 0;
 }
 
+#else
+/*
+ * SD JSONL logger firmware: SHT30 x2 + DS18B20 x6 (see UI/logger.c).
+ */
+#include "sensors/sht30.h"
+#include "UI/logger.h"
+
+int main(void)
+{
+	k_sleep(K_MSEC(1000));
+	LOG_INF("SD run logger (SHT30 x2 + DS18 x6) starting");
+
+	sht30_init_all();
+	logger_init();
+
+	/* Logs until something calls logger_stop(); nothing does yet. */
+	while (1) {
+		int32_t wait_ms = logger_poll();
+
+		/* -1 = stopped: idle until restarted */
+		k_msleep(wait_ms >= 0 ? wait_ms : 1000);
+	}
+
+	return 0;
+}
+
 #if 0
 /*
  * Reference only — SHT30 history smoke test (not built).
@@ -91,9 +150,9 @@ int main(void)
 		int err = sht30_read(&sht30_i2c, SHT30_REPEAT_HIGH, &sample);
 
 		if (err == 0) {
-			sht30_history_push(&sample);
-			int16_t avgt = sht30_history_avg_temp();
-			uint16_t avgh = sht30_history_avg_hum();
+			sht30_history_push(0, &sample);
+			int16_t avgt = sht30_history_avg_temp(0);
+			uint16_t avgh = sht30_history_avg_hum(0);
 
 			int t = sample.temp_c_x100;
 			unsigned t_frac = (unsigned)((t < 0) ? -t : t) % 100;
@@ -103,7 +162,7 @@ int main(void)
 				t / 100, t_frac,
 				sample.rh_x100 / 100,
 				sample.rh_x100 % 100,
-				(unsigned)sht30_history_count());
+				(unsigned)sht30_history_count(0));
 
 			LOG_INF("AVG T=%d.%02u C  AVG RH=%u.%02u %%",
 				avgt / 100, avgt_frac,
@@ -162,3 +221,5 @@ int main(void)
 	return 0;
 }
 #endif
+
+#endif /* blink / UI / SD logger */

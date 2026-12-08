@@ -330,6 +330,9 @@
     pinctrl-0 = <&i2c2_scl_pb10 &i2c2_sda_pb11>;
     pinctrl-names = "default";
     clock-frequency = <I2C_BITRATE_STANDARD>;   /* 100 kHz */
+    /* Bitbang bus recovery: frees a slave left holding SDA low by an MCU reset. */
+    scl-gpios = <&gpiob 10 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+    sda-gpios = <&gpiob 11 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
 
      /*
      * Two HT16K33 displays on J7. U2 (TCA9548A) is hard-strapped to 0x70,
@@ -337,14 +340,17 @@
      *   display 1: bridge A0      -> 0x71
      *   display 2: bridge A1      -> 0x72
      */
+    /* Disabled for sensor bring-up: same I2C2 as mux/DS2482; no displays wired. */
     ht16k33_1: ht16k33@71 {
         compatible = "holtek,ht16k33";
         reg = <0x71>;
+        status = "disabled";
     };
 
     ht16k33_2: ht16k33@72 {
         compatible = "holtek,ht16k33";
         reg = <0x72>;
+        status = "disabled";
     };
 
     /* U2 TCA9548A, A2..A0 = GND -> 0x70. nRESET pulled up by R41. */
@@ -354,19 +360,33 @@
         #address-cells = <1>;
         #size-cells = <0>;
         status = "okay";
+        i2c-mux-idle-disconnect;
 
+        /*
+         * Do NOT add compatible = "ti,tca9548a-channel" here: Zephyr has no
+         * binding for that string, so edtlib drops the parent's child-binding
+         * (bus: i2c) and wires child sensors straight to i2c2, bypassing the mux.
+         */
         mux_i2c0: mux_i2c@0 {                 /* SD0/SC0(H/T) -> J16 */
-            compatible = "ti,tca9548a-channel";
             reg = <0>;
             #address-cells = <1>;
             #size-cells = <0>;
+
+            sht30_0: sht30@44 {
+                compatible = "sensirion,sht3xd";
+                reg = <0x44>;
+            };
         };
 
         mux_i2c1: mux_i2c@1 {                 /* SD1/SC1(H/T) -> J17 */
-            compatible = "ti,tca9548a-channel";
             reg = <1>;
             #address-cells = <1>;
             #size-cells = <0>;
+
+            sht30_1: sht30@44 {
+                compatible = "sensirion,sht3xd";
+                reg = <0x44>;
+            };
         };
     };
 
@@ -382,7 +402,7 @@
         #address-cells = <1>;
         #size-cells = <0>;
 
-        w1: ch@0 {                             /* IO0 S0A -> J12 */
+        w1_0: w1: ch@0 {                       /* IO0 S0A -> J12 */
             compatible = "maxim,ds2482-800-channel";
             reg = <0>;
             status = "okay";
@@ -435,7 +455,7 @@
     sdhc0: sdhc@0 {
         compatible = "zephyr,sdhc-spi-slot";
         reg = <0>;
-        spi-max-frequency = <DT_FREQ_M(20)>;
+        spi-max-frequency = <1000000>;
         status = "okay";
 
         mmc {
@@ -444,6 +464,12 @@
             status = "okay";
         };
     };
+};
+
+/* Stock STM32 pinctrl pulls SPI MISO down; SD SPI requires pull-up on MISO (DO). */
+&spi3_miso_pc11 {
+    /delete-property/ bias-pull-down;
+    bias-pull-up;
 };
 
 /* ------------------------------------------------------------------ */

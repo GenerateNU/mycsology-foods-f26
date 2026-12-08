@@ -5,6 +5,7 @@
  */
 
 #include "sensors/ds18b20.h"
+#include "sensors/ds18b20_history.h"
 
 #include <errno.h>
 #include <string.h>
@@ -15,8 +16,9 @@
 
 LOG_MODULE_REGISTER(ds18b20, LOG_LEVEL_INF);
 
-#define DS18B20_CMD_CONVERT_T       0x44
-#define DS18B20_CMD_READ_SCRATCHPAD 0xBE
+#define DS18B20_CMD_CONVERT_T        0x44
+#define DS18B20_CMD_WRITE_SCRATCHPAD 0x4E
+#define DS18B20_CMD_READ_SCRATCHPAD  0xBE
 
 /* Same waits as zephyr/drivers/sensor/maxim/ds18b20/ds18b20.c */
 static const uint16_t measure_wait_ms[] = { 94, 188, 376, 750 };
@@ -40,16 +42,48 @@ static bool slave_responded(const uint8_t *buf, size_t len)
 	return cmp != 0xff;
 }
 
-static int convert_t(const struct device *w1)
+static int convert_t(const struct device *w1, enum ds18b20_resolution res)
 {
+	const uint8_t cfg = (uint8_t)(((uint8_t)res << 5) | 0x1f);
 	int ret;
 
 	/*
-	 * Keep reset → Skip ROM → Convert T under one bus lock.
+	 * Configure resolution in volatile SRAM (Write Scratchpad 0x4E — no
+	 * EEPROM wear), then start Convert T under one bus lock.
 	 * Do not call w1_reset_select() here — it takes the same mutex
 	 * and would deadlock (Zephyr k_mutex is not recursive).
 	 */
 	(void)w1_lock_bus(w1);
+
+	ret = w1_reset_bus(w1);
+	if (ret == 0) {
+		ret = -ENODEV;
+		goto out;
+	}
+	if (ret < 0) {
+		goto out;
+	}
+
+	ret = w1_write_byte(w1, W1_CMD_SKIP_ROM);
+	if (ret < 0) {
+		goto out;
+	}
+	ret = w1_write_byte(w1, DS18B20_CMD_WRITE_SCRATCHPAD);
+	if (ret < 0) {
+		goto out;
+	}
+	ret = w1_write_byte(w1, 0x00);
+	if (ret < 0) {
+		goto out;
+	}
+	ret = w1_write_byte(w1, 0x00);
+	if (ret < 0) {
+		goto out;
+	}
+	ret = w1_write_byte(w1, cfg);
+	if (ret < 0) {
+		goto out;
+	}
 
 	ret = w1_reset_bus(w1);
 	if (ret == 0) {
@@ -70,6 +104,36 @@ static int convert_t(const struct device *w1)
 out:
 	(void)w1_unlock_bus(w1);
 	return ret;
+}
+
+static int wait_conversion_done(const struct device *w1,
+				enum ds18b20_resolution res)
+{
+	uint32_t waited = measure_wait_ms[res];
+
+	k_msleep(waited);
+
+	/*
+	 * Poll conversion-complete bit (external VDD: 0 = busy, 1 = done).
+	 * Protects against clones that ignore 0x4E and stay at 12-bit (750 ms).
+	 */
+	while (waited < 800) {
+		int bit;
+
+		(void)w1_lock_bus(w1);
+		bit = w1_read_bit(w1);
+		(void)w1_unlock_bus(w1);
+
+		if (bit < 0) {
+			return bit;
+		}
+		if (bit > 0) {
+			return 0;
+		}
+		k_msleep(10);
+		waited += 10;
+	}
+	return 0;
 }
 
 static int read_scratchpad(const struct device *w1,
@@ -138,13 +202,21 @@ int ds18b20_read(const struct device *w1,
 		return -ENODEV;
 	}
 
-	ret = convert_t(w1);
+	ret = convert_t(w1, res);
 	if (ret < 0) {
-		LOG_ERR("Convert T failed: %d", ret);
+		if (ret == -ENODEV) {
+			LOG_DBG("No probe present");
+		} else {
+			LOG_ERR("Convert T failed: %d", ret);
+		}
 		return ret;
 	}
 
-	k_msleep(measure_wait_ms[res]);
+	ret = wait_conversion_done(w1, res);
+	if (ret < 0) {
+		LOG_ERR("Conversion wait failed: %d", ret);
+		return ret;
+	}
 
 	ret = read_scratchpad(w1, &slave, &sp);
 	if (ret < 0) {
@@ -158,3 +230,29 @@ int ds18b20_read(const struct device *w1,
 
 	return 0;
 }
+
+/* ---- Board sensors ---- */
+
+#if DT_NODE_EXISTS(DT_NODELABEL(w1_0)) && DT_NODE_EXISTS(DT_NODELABEL(w1_5))
+
+static const struct device *const ds18_buses[DS18B20_COUNT] = {
+	DEVICE_DT_GET(DT_NODELABEL(w1_0)),
+	DEVICE_DT_GET(DT_NODELABEL(w1_1)),
+	DEVICE_DT_GET(DT_NODELABEL(w1_2)),
+	DEVICE_DT_GET(DT_NODELABEL(w1_3)),
+	DEVICE_DT_GET(DT_NODELABEL(w1_4)),
+	DEVICE_DT_GET(DT_NODELABEL(w1_5)),
+};
+
+void ds18b20_read_all(struct ds18b20_sample out[DS18B20_COUNT], bool ok[DS18B20_COUNT])
+{
+	for (int i = 0; i < DS18B20_COUNT; i++) {
+		ok[i] = device_is_ready(ds18_buses[i]) &&
+			ds18b20_read(ds18_buses[i], DS18B20_RES_10BIT, &out[i]) == 0;
+		if (ok[i]) {
+			ds18b20_history_push(i, &out[i]);
+		}
+	}
+}
+
+#endif /* w1_0 .. w1_5 */
