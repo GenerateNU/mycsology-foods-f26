@@ -27,8 +27,6 @@ mcu_t mcu = {
     .bake_start = false 
 };
 
-static const struct pwm_dt_spec fan = PWM_DT_SPEC_GET(DT_ALIAS(fan_pwm));
-
 int main(void) {
     k_sleep(K_MSEC(3000));
 
