@@ -1,0 +1,24 @@
+/* DIAGNOSTIC: run from the internal 16 MHz HSI instead of the crystal.
+ * 16 MHz / M(8) = 2 MHz -> x N(168) = 336 MHz VCO -> /P(4) = 84 MHz SYSCLK, /Q(7) = 48 MHz USB.
+ * If this works but blinky_pcb.overlay doesn't, the problem is the HSE / 168 MHz setup (or VCAP caps).
+ */
+&clk_hse { status = "disabled"; };
+&clk_hsi { status = "okay"; };
+
+&pll {
+	div-m = <8>;
+	mul-n = <168>;
+	div-p = <4>;
+	div-q = <7>;
+	clocks = <&clk_hsi>;
+};
+
+&rcc {
+	clock-frequency = <DT_FREQ_M(84)>;
+	apb1-prescaler = <2>;
+	apb2-prescaler = <1>;
+};
+
+&led {
+	gpios = <&gpioc 0 GPIO_ACTIVE_HIGH>;
+};

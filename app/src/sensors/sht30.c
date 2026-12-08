@@ -6,6 +6,7 @@
  */
 
 #include "sensors/sht30.h"
+#include "sensors/sht30_history.h"
 #include <stddef.h> /*for size_t */
 #include <errno.h>
 #include <zephyr/kernel.h>
@@ -150,3 +151,46 @@ int sht30_read(const struct i2c_dt_spec *i2c,
 
 	
 }
+
+/* ---- Board sensors ---- */
+
+#if DT_NODE_EXISTS(DT_NODELABEL(sht30_0)) && DT_NODE_EXISTS(DT_NODELABEL(sht30_1))
+
+static const struct i2c_dt_spec sht30_mux0 = I2C_DT_SPEC_GET(DT_NODELABEL(sht30_0));
+static const struct i2c_dt_spec sht30_mux1 = I2C_DT_SPEC_GET(DT_NODELABEL(sht30_1));
+#if DT_NODE_EXISTS(DT_NODELABEL(sht30))
+static const struct i2c_dt_spec sht30_direct = I2C_DT_SPEC_GET(DT_NODELABEL(sht30));
+#endif
+
+void sht30_init_all(void)
+{
+	int err;
+
+	err = sht30_init(&sht30_mux0);
+	if (err != 0) {
+		LOG_WRN("sht1 (mux ch0) init failed: %d", err);
+	}
+	err = sht30_init(&sht30_mux1);
+	if (err != 0) {
+		LOG_WRN("sht2 (mux ch1) init failed: %d", err);
+	}
+}
+
+void sht30_read_all(struct sht30_sample out[SHT30_COUNT], bool ok[SHT30_COUNT])
+{
+	ok[0] = (sht30_read(&sht30_mux0, SHT30_REPEAT_HIGH, &out[0]) == 0);
+#if DT_NODE_EXISTS(DT_NODELABEL(sht30))
+	if (!ok[0]) {
+		ok[0] = (sht30_read(&sht30_direct, SHT30_REPEAT_HIGH, &out[0]) == 0);
+	}
+#endif
+	ok[1] = (sht30_read(&sht30_mux1, SHT30_REPEAT_HIGH, &out[1]) == 0);
+
+	for (int i = 0; i < SHT30_COUNT; i++) {
+		if (ok[i]) {
+			sht30_history_push(i, &out[i]);
+		}
+	}
+}
+
+#endif /* sht30_0 && sht30_1 */

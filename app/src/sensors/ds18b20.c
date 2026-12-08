@@ -5,6 +5,7 @@
  */
 
 #include "sensors/ds18b20.h"
+#include "sensors/ds18b20_history.h"
 
 #include <errno.h>
 #include <string.h>
@@ -229,3 +230,29 @@ int ds18b20_read(const struct device *w1,
 
 	return 0;
 }
+
+/* ---- Board sensors ---- */
+
+#if DT_NODE_EXISTS(DT_NODELABEL(w1_0)) && DT_NODE_EXISTS(DT_NODELABEL(w1_5))
+
+static const struct device *const ds18_buses[DS18B20_COUNT] = {
+	DEVICE_DT_GET(DT_NODELABEL(w1_0)),
+	DEVICE_DT_GET(DT_NODELABEL(w1_1)),
+	DEVICE_DT_GET(DT_NODELABEL(w1_2)),
+	DEVICE_DT_GET(DT_NODELABEL(w1_3)),
+	DEVICE_DT_GET(DT_NODELABEL(w1_4)),
+	DEVICE_DT_GET(DT_NODELABEL(w1_5)),
+};
+
+void ds18b20_read_all(struct ds18b20_sample out[DS18B20_COUNT], bool ok[DS18B20_COUNT])
+{
+	for (int i = 0; i < DS18B20_COUNT; i++) {
+		ok[i] = device_is_ready(ds18_buses[i]) &&
+			ds18b20_read(ds18_buses[i], DS18B20_RES_10BIT, &out[i]) == 0;
+		if (ok[i]) {
+			ds18b20_history_push(i, &out[i]);
+		}
+	}
+}
+
+#endif /* w1_0 .. w1_5 */

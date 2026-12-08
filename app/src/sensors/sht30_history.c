@@ -1,6 +1,7 @@
 /*
- * Fixed-size ring of recent SHT30 samples in normal RAM (linker-allocated).
- * Not bare-metal absolute SRAM addresses — Zephyr owns the memory map.
+ * Fixed-size rings of recent SHT30 samples (one per sensor) in normal RAM
+ * (linker-allocated). Not bare-metal absolute SRAM addresses — Zephyr owns
+ * the memory map.
  */
 
 #include "sensors/sht30_history.h"
@@ -8,88 +9,121 @@
 #include <errno.h>
 #include <string.h>
 
-static struct sht30_sample buf[SHT30_HISTORY_LEN];
-static size_t head;  /* index of newest sample when count > 0 */
-static size_t count;
+struct sht30_ring {
+	struct sht30_sample buf[SHT30_HISTORY_LEN];
+	size_t head;  /* index of newest sample when count > 0 */
+	size_t count;
+};
+
+static struct sht30_ring rings[SHT30_COUNT];
+
+static struct sht30_ring *ring_get(int ch)
+{
+	return (ch >= 0 && ch < SHT30_COUNT) ? &rings[ch] : NULL;
+}
 
 void sht30_history_reset(void)
 {
-	head = 0;
-	count = 0;
-	memset(buf, 0, sizeof(buf));
+	memset(rings, 0, sizeof(rings));
 }
 
-int16_t sht30_history_avg_temp(void)
+void sht30_history_push(int ch, const struct sht30_sample *sample)
 {
-	if (count == 0) {
-		return 0;
-	}
+	struct sht30_ring *r = ring_get(ch);
 
-	int32_t avgt = 0;
-	for (size_t i = 0; i < count; i++) {
-		avgt += buf[i].temp_c_x100;
-	}
-	return (int16_t)(avgt / (int32_t)count);
-}
-
-uint16_t sht30_history_avg_hum(void)
-{
-	if (count == 0) {
-		return 0;
-	}
-
-	uint32_t avg_h = 0;
-	for (size_t i = 0; i < count; i++) {
-		avg_h += buf[i].rh_x100;
-	}
-	return (uint16_t)(avg_h / (uint32_t)count);
-}
-
-void sht30_history_push(const struct sht30_sample *sample)
-{
-	if (sample == NULL) {
+	if (r == NULL || sample == NULL) {
 		return;
 	}
 
-	if (count == 0) {
-		head = 0;
+	if (r->count == 0) {
+		r->head = 0;
 	} else {
-		head = (head + 1) % SHT30_HISTORY_LEN;
+		r->head = (r->head + 1) % SHT30_HISTORY_LEN;
 	}
 
-	buf[head] = *sample;
+	r->buf[r->head] = *sample;
 
-	if (count < SHT30_HISTORY_LEN) {
-		count++;
+	if (r->count < SHT30_HISTORY_LEN) {
+		r->count++;
 	}
 }
 
-size_t sht30_history_count(void)
+size_t sht30_history_count(int ch)
 {
-	return count;
+	struct sht30_ring *r = ring_get(ch);
+
+	return (r == NULL) ? 0 : r->count;
 }
 
-int sht30_history_get(size_t i, struct sht30_sample *out)
+int16_t sht30_history_avg_temp(int ch)
 {
-	if (out == NULL || i >= count) {
+	struct sht30_ring *r = ring_get(ch);
+
+	if (r == NULL || r->count == 0) {
+		return 0;
+	}
+
+	int32_t sum = 0;
+	for (size_t i = 0; i < r->count; i++) {
+		sum += r->buf[i].temp_c_x100;
+	}
+	return (int16_t)(sum / (int32_t)r->count);
+}
+
+uint16_t sht30_history_avg_hum(int ch)
+{
+	struct sht30_ring *r = ring_get(ch);
+
+	if (r == NULL || r->count == 0) {
+		return 0;
+	}
+
+	uint32_t sum = 0;
+	for (size_t i = 0; i < r->count; i++) {
+		sum += r->buf[i].rh_x100;
+	}
+	return (uint16_t)(sum / (uint32_t)r->count);
+}
+
+int sht30_avg_get(int ch, struct sht30_sample *out)
+{
+	if (ring_get(ch) == NULL || out == NULL) {
+		return -EINVAL;
+	}
+	if (sht30_history_count(ch) == 0) {
+		return -ENOENT;
+	}
+
+	out->temp_c_x100 = sht30_history_avg_temp(ch);
+	out->rh_x100 = sht30_history_avg_hum(ch);
+	return 0;
+}
+
+int sht30_history_get(int ch, size_t i, struct sht30_sample *out)
+{
+	struct sht30_ring *r = ring_get(ch);
+
+	if (r == NULL || out == NULL || i >= r->count) {
 		return -EINVAL;
 	}
 
 	/* i=0 newest → walk backward from head */
-	size_t idx = (head + SHT30_HISTORY_LEN - i) % SHT30_HISTORY_LEN;
-	*out = buf[idx];
+	size_t idx = (r->head + SHT30_HISTORY_LEN - i) % SHT30_HISTORY_LEN;
+	*out = r->buf[idx];
 	return 0;
 }
 
-int sht30_history_newest(struct sht30_sample *out)
+int sht30_history_newest(int ch, struct sht30_sample *out)
 {
-	if (out == NULL) {
+	struct sht30_ring *r = ring_get(ch);
+
+	if (r == NULL || out == NULL) {
 		return -EINVAL;
 	}
-	if (count == 0) {
+	if (r->count == 0) {
 		return -ENOENT;
 	}
 
-	*out = buf[head];
+	*out = r->buf[r->head];
 	return 0;
 }

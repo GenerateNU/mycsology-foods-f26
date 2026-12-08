@@ -10,9 +10,12 @@ project(mycology_foods)
 # Sensor + SD logger for PCB bring-up (UI/control live on main / other firmware).
 target_sources(app PRIVATE
     src/main.c
+    src/UI/sd.c
+    src/UI/logger.c
     src/sensors/sht30.c
     src/sensors/sht30_history.c
     src/sensors/ds18b20.c
+    src/sensors/ds18b20_history.c
     )
 
 target_include_directories(app PRIVATE
