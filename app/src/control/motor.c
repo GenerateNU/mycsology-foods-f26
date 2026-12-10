@@ -1,9 +1,11 @@
 #include "motor.h"
+#include <errno.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/logging/log.h>
 #include <math.h>
 #include "types.h"
 #include "hall_effect.h"
+#include "buttons.h"
 
 LOG_MODULE_REGISTER(motor);
 
@@ -14,7 +16,19 @@ LOG_MODULE_REGISTER(motor);
 #define PULLEY_TEETH 24.0f
 #define MM_TO_DEG_RATIO 360.0f / (PULLEY_TEETH * BELT_PITCH_MM)
 
-#define H_SUBSTRATE_MM 21.821f
+#define MM_PER_INCH 25.4f
+
+/* lower_angle() formula constants. asinf() needs its argument in [-1, 1]: valid for
+ * heights of 21.8-174.1 mm (0.86-6.85 in), which covers both substrate levels. */
+#define RAKE_PIVOT_OFFSET_MM 21.821f
+#define RAKE_ARM_MM          76.12928f
+
+/* Limit switch is checked this often while homing (one step is 10 ms, so overshoot < 1 step) */
+#define HOME_POLL_MS 2
+/* Longest homing run: full track ~14.3 s at 10 ms/step, plus margin */
+#define MOVER_HOME_TIMEOUT_MS 25000
+/* Longest single mover move: full sweep ~14.3 s, plus margin */
+#define MOVE_TIMEOUT_MS 25000
 
 extern mcu_t mcu;
 
@@ -97,15 +111,59 @@ int rake_stepper_move_deg(int32_t deg) {
     return stepper_move_deg(rake_dev, deg);
 }
 
-// go home = move until limit switch
-int go_home_mover() {
-    stepper_ctrl_run(move_dev, STEPPER_CTRL_DIRECTION_POSITIVE);
-    bool prev_ls_state = mcu.limit_switch_state;
-    while(prev_ls_state == mcu.limit_switch_state) {
-        LOG_INF("Limit switch not reached yet.");
-        k_sleep(K_MSEC(10));
+/*
+ * Waits until dev has finished its current move.
+ *
+ * @return 0 once stopped, -ETIMEDOUT (motor stopped) after timeout_ms,
+ *         or the driver's error
+ */
+static int wait_until_stopped(const struct device *dev, int32_t timeout_ms) {
+    int64_t deadline = k_uptime_get() + timeout_ms;
+    bool moving = true;
+
+    while (1) {
+        int ret = stepper_ctrl_is_moving(dev, &moving);
+        if (ret != 0) {
+            return ret;
+        }
+        if (!moving) {
+            return 0;
+        }
+        if (k_uptime_get() >= deadline) {
+            stepper_ctrl_stop(dev);
+            return -ETIMEDOUT;
+        }
+        k_msleep(10);
     }
-    mcu.limit_switch_state = !mcu.limit_switch_state;
+}
+
+/*
+ * go home = move until the limit switch is pressed.
+ *
+ * Checks the switch's pin level, so contact bounce can't hide the hit, and it
+ * returns at once if the switch is already pressed.
+ *
+ * @return 0 at the switch, -ETIMEDOUT (motor stopped) if the switch was never reached
+ */
+int go_home_mover() {
+    if (limit_switch_pressed()) {
+        stepper_ctrl_stop(move_dev);
+        LOG_INF("*** Limit switch already pressed.");
+        return 0;
+    }
+
+    stepper_ctrl_run(move_dev, STEPPER_CTRL_DIRECTION_POSITIVE);
+    LOG_INF("Homing mover...");
+
+    int64_t deadline = k_uptime_get() + MOVER_HOME_TIMEOUT_MS;
+    while (!limit_switch_pressed()) {
+        if (k_uptime_get() >= deadline) {
+            stepper_ctrl_stop(move_dev);
+            LOG_ERR("Limit switch not reached after %d ms, mover stopped.", MOVER_HOME_TIMEOUT_MS);
+            return -ETIMEDOUT;
+        }
+        k_msleep(HOME_POLL_MS);
+    }
     stepper_ctrl_stop(move_dev);
     LOG_INF("*** Limit switch reached.");
     return 0;
@@ -131,51 +189,60 @@ int go_home_rake() {
     }
 }
 
-inline int32_t lower_angle() {
-    return asinf(1.0f-((H_SUBSTRATE_MM-21.821f)/76.12928f)); // Shrey formula
+#define RAD_TO_DEG (180.0f / 3.14159265f)
+
+/*
+ * Rake angle (whole degrees) to reach the substrate surface, from the
+ * SUBSTRATE_LEVEL setpoint (1 or 3 inches, set in the UI).
+ */
+static int32_t lower_angle() {
+    float h_mm = substrate_level_snap(mcu.set_points[SUBSTRATE_LEVEL]) * MM_PER_INCH;
+
+    // Shrey formula; asinf() gives radians
+    return lroundf(asinf(1.0f - ((h_mm - RAKE_PIVOT_OFFSET_MM) / RAKE_ARM_MM)) * RAD_TO_DEG);
 };
 
 int rake_motion() {
     // go home
-    go_home_mover();
-    k_msleep(1000);
+    if (go_home_mover() != 0) {
+        return -ETIMEDOUT;
+    }
+    mover_stepper_move_mm(-40);
+    k_msleep(1500);
     go_home_rake();
-    k_msleep(1000);
+    k_msleep(100);
 
     // rake 180
-    rake_stepper_move_deg(-180); // ccw
+    rake_stepper_move_deg(-90); // ccw
     k_sleep(K_MSEC(1000));
 
     // move carrige to back (exact number to come)
-    mover_stepper_move_mm(-10);
 
     // put in (ccw)
-    rake_stepper_move_deg(lower_angle());
+    // same angle for "put in" and the flip, even if the setpoint changes meanwhile
+    const int32_t angle = lower_angle();
+    rake_stepper_move_deg(-1 * angle);
     k_sleep(K_MSEC(1000));
 
     // do first sweep (full track)
     mover_stepper_move_mm(-344); // 14in -> 355.6mm - 10mm from small move - 2mm to be safe
-    k_sleep(K_MSEC(10000)); //10sec
-
-    // move back a little
-    mover_stepper_move_mm(10);
-    k_sleep(K_MSEC(2000));
+    k_sleep(K_MSEC(9000)); //10sec
+    mover_stepper_move_mm(75);
+    k_sleep(K_MSEC(3000));
 
     // flip long way around (cw)
-    rake_stepper_move_deg(-2 * lower_angle());
+    rake_stepper_move_deg((2 * angle) + 180);
     k_sleep(K_MSEC(2000));
 
     // sweep back (full)
-    go_home_mover();
-    k_sleep(K_MSEC(10000));//10sec
+    if (go_home_mover() != 0) {
+        return -ETIMEDOUT;
+    }
+    mover_stepper_move_mm(-10);
 
     // maybe repeat (?)
 
     // bring rake straight up
-    rake_stepper_move_deg(lower_angle());
-    k_sleep(K_MSEC(1000));
-
-    // move to front limit switch
     go_home_rake();
 
     return 0;

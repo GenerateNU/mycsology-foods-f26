@@ -18,7 +18,7 @@
 
 LOG_MODULE_REGISTER(main_thread);
 
-float default_set_points[7] = {1, 2, 3, 4, 5, 6, 7};
+float default_set_points[7] = {1, 4320, 50, 30, 30, 100, 7};
 float default_current_values[7] = {-1, -1, -1, -1, -1, -1, -1};
 
 mcu_t mcu = { 

@@ -105,8 +105,14 @@ static void control_step(PIDController *temp_pid, PIDController *humid_pid)
 		temps[temps_len++] = r.substrate_temp_c;
 	}
 
+	// hottest reading, including the hottest substrate probe (temps[] only has the coldest)
+	float temp_max = (temps_len > 0) ? find_max(temps, temps_len) : 0.0f;
+	if (r.substrate_valid) {
+		temp_max = MAX(temp_max, r.substrate_hottest_c);
+	}
+
 	// no temperature reading or too hot: E-stop
-	if (temps_len == 0 || find_max(temps, temps_len) >= E_STOP_TEMP) {
+	if (temps_len == 0 || temp_max >= E_STOP_TEMP) {
 		LOG_WRN("E-stop (%s): heaters off, vent 100%%",
 			temps_len == 0 ? "no valid temp" : "over temp");
 		set_all_heater_percents(0);
@@ -166,7 +172,6 @@ int control_loop() {
     int64_t bake_minutes = MAX(lroundf(mcu.set_points[TIME]), 1);
     int64_t bake_end_ms = k_uptime_get() + bake_minutes * 60 * 1000;
 
-    sensors_init();
     ui_bake_begin();
     LOG_INF("bake started: %lld min", bake_minutes);
 

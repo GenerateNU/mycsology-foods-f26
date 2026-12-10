@@ -17,6 +17,7 @@ struct sht30_ring {
 	struct sht30_sample buf[SHT30_HISTORY_LEN];
 	size_t head;  /* index of newest sample when count > 0 */
 	size_t count;
+	int64_t updated_ms;  /* k_uptime_get() at the newest push */
 };
 
 static struct sht30_ring rings[SHT30_COUNT];
@@ -74,6 +75,7 @@ void sht30_history_push(int ch, const struct sht30_sample *sample)
 	}
 
 	r->buf[r->head] = *sample;
+	r->updated_ms = k_uptime_get();
 
 	if (r->count < SHT30_HISTORY_LEN) {
 		r->count++;
@@ -93,6 +95,22 @@ size_t sht30_history_count(int ch)
 	count = r->count;
 	k_mutex_unlock(&hist_lock);
 	return count;
+}
+
+int64_t sht30_history_age_ms(int ch)
+{
+	struct sht30_ring *r = ring_get(ch);
+	int64_t age = -1;
+
+	if (r == NULL) {
+		return -1;
+	}
+	k_mutex_lock(&hist_lock, K_FOREVER);
+	if (r->count > 0) {
+		age = k_uptime_get() - r->updated_ms;
+	}
+	k_mutex_unlock(&hist_lock);
+	return age;
 }
 
 int16_t sht30_history_avg_temp(int ch)

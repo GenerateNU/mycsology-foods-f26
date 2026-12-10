@@ -2,8 +2,9 @@
  * SD JSONL logger (SPI breakout) + SHT30s + DS18B20s.
  *
  * Per boot: new 8.3 file RUN#####.TXT (run id from RUN.NXT on the card).
- * Cadence: ~1 Hz for the first 2 minutes (bring-up), then every 60 s until
- * logger_stop() is called.
+ * Sensors are read every SENSOR_READ_INTERVAL_MS (keeps the sht30/ds18b20
+ * history fresh for the control loop). Lines are written ~1 Hz for the first
+ * 2 minutes (bring-up), then every 60 s, until logger_stop() is called.
  *
  * Sample line (missing sensors → JSON null):
  *   sht_t1/rh1, sht_t2/rh2, ds_t1 … ds_t6  (all x100 fixed-point)
@@ -29,6 +30,8 @@ LOG_MODULE_REGISTER(logger, LOG_LEVEL_INF);
 #define LOG_BURST_MS          (2 * 60 * 1000)
 #define LOG_BURST_INTERVAL_MS 1000
 #define LOG_CYCLE_INTERVAL_MS (60 * 1000)
+/* After the burst, sensors are still read this often (the six DS18B20s alone take ~1.2 s) */
+#define SENSOR_READ_INTERVAL_MS 2000
 
 /* FatFS + snprintk need a fair amount of stack (main used 4 KB for this code) */
 #define LOGGER_STACK_SIZE 4096
@@ -111,6 +114,7 @@ static struct {
 	uint32_t run;
 	uint32_t seq;    /* samples logged so far */
 	int64_t t0;      /* uptime when the run started */
+	int64_t next_log_ms; /* uptime when the next line is due */
 	bool in_burst;   /* first LOG_BURST_MS: sample every LOG_BURST_INTERVAL_MS */
 	bool sd_ready;   /* false → readings only go to RTT */
 	bool running;    /* between logger_init() and logger_stop() */
@@ -152,6 +156,7 @@ static void logger_init(void)
 	}
 
 	lg.t0 = k_uptime_get();
+	lg.next_log_ms = lg.t0;
 }
 
 static void log_sample_rtt(const struct sample *smp)
@@ -176,8 +181,8 @@ static void log_sample_rtt(const struct sample *smp)
 }
 
 /*
- * One poll: reads every sensor once and logs the line. Does not sleep.
- * Caller holds lg_lock.
+ * One poll: reads every sensor once (which fills the history), and writes a
+ * line when one is due. Does not sleep. Caller holds lg_lock.
  *
  * @return ms until the next poll is due (0 if already due), or -1 if stopped.
  */
@@ -199,27 +204,34 @@ static int32_t logger_poll(void)
 
 	read_sample(&smp);
 
-	elapsed = k_uptime_get() - lg.t0;
-	len = format_sample_line(lg.line, sizeof(lg.line), lg.run, lg.seq, elapsed,
-				 lg.in_burst, &smp);
-	if (len < 0) {
-		LOG_ERR("sample format failed: %d", len);
-	} else {
-		if (lg.sd_ready) {
-			int ret = sd_append_line(lg.path, lg.line, len);
+	uint32_t read_period_ms = lg.in_burst ? LOG_BURST_INTERVAL_MS : SENSOR_READ_INTERVAL_MS;
+	uint32_t log_period_ms = lg.in_burst ? LOG_BURST_INTERVAL_MS : LOG_CYCLE_INTERVAL_MS;
 
-			if (ret != 0) {
-				LOG_ERR("fs append %s failed: %d", lg.path, ret);
+	/* due within half a read period counts as due, so jitter can't skip a slot */
+	if (poll_start + read_period_ms / 2 >= lg.next_log_ms) {
+		lg.next_log_ms = poll_start + log_period_ms;
+
+		elapsed = k_uptime_get() - lg.t0;
+		len = format_sample_line(lg.line, sizeof(lg.line), lg.run, lg.seq, elapsed,
+					 lg.in_burst, &smp);
+		if (len < 0) {
+			LOG_ERR("sample format failed: %d", len);
+		} else {
+			if (lg.sd_ready) {
+				int ret = sd_append_line(lg.path, lg.line, len);
+
+				if (ret != 0) {
+					LOG_ERR("fs append %s failed: %d", lg.path, ret);
+				}
 			}
+			log_sample_rtt(&smp);
+			lg.seq++;
 		}
-		log_sample_rtt(&smp);
-		lg.seq++;
 	}
 
-	uint32_t period_ms = lg.in_burst ? LOG_BURST_INTERVAL_MS : LOG_CYCLE_INTERVAL_MS;
 	int64_t used_ms = k_uptime_get() - poll_start;
 
-	return (used_ms < period_ms) ? (int32_t)(period_ms - used_ms) : 0;
+	return (used_ms < read_period_ms) ? (int32_t)(read_period_ms - used_ms) : 0;
 }
 
 void logger_stop(void)

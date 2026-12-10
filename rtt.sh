@@ -51,16 +51,6 @@ fi
 	-c "rtt server start $PORT 0" \
 	>/tmp/rtt-openocd.log 2>&1 &
 OCD_PID=$!
-<<<<<<< HEAD
-trap 'kill $OCD_PID 2>/dev/null || true' EXIT INT TERM
-
-# Wait for the RTT server to come up.
-for _ in $(seq 1 50); do
-	if grep -q "Listening on port $PORT for rtt" /tmp/rtt-openocd.log 2>/dev/null; then break; fi
-	if ! kill -0 $OCD_PID 2>/dev/null; then
-		echo "OpenOCD exited early:" >&2
-		tail -20 /tmp/rtt-openocd.log >&2
-=======
 NC_PID=""
 cleanup() {
 	[[ -n "$NC_PID" ]] && kill "$NC_PID" 2>/dev/null || true
@@ -81,16 +71,11 @@ for _ in $(seq 1 50); do
 	if grep -q "unable to connect to the target\|init mode failed" /tmp/rtt-openocd.log 2>/dev/null; then
 		echo "OpenOCD could not attach (check board power / ST-Link Vtarget):" >&2
 		tail -25 /tmp/rtt-openocd.log >&2
->>>>>>> jake_integration_branch
 		exit 1
 	fi
 	sleep 0.1
 done
 
-<<<<<<< HEAD
-echo "--- RTT on localhost:$PORT (Ctrl+C to quit; OpenOCD log: /tmp/rtt-openocd.log) ---"
-nc localhost "$PORT"
-=======
 if ! grep -q "Listening on port $PORT for rtt" /tmp/rtt-openocd.log 2>/dev/null; then
 	echo "Timed out waiting for RTT server:" >&2
 	tail -25 /tmp/rtt-openocd.log >&2
@@ -144,4 +129,3 @@ if ! kill -0 "$OCD_PID" 2>/dev/null; then
 fi
 
 wait "$NC_PID" 2>/dev/null || true
->>>>>>> jake_integration_branch

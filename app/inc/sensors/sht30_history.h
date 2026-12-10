@@ -31,6 +31,13 @@ void sht30_history_push(int ch, const struct sht30_sample *sample);
 /** How many samples are stored for sensor ch (0 … SHT30_HISTORY_LEN; 0 if ch is invalid). */
 size_t sht30_history_count(int ch);
 
+/**
+ * Milliseconds since sensor ch's newest sample was stored, or -1 if none is
+ * stored (or ch is invalid). Use it to ignore a sensor that stopped responding:
+ * its stored samples stay in the history until it reads again.
+ */
+int64_t sht30_history_age_ms(int ch);
+
 /** Average temperature of sensor ch's stored samples (0 if none). */
 int16_t sht30_history_avg_temp(int ch);
 

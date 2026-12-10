@@ -16,6 +16,7 @@ int init_all_buttons();
 int init_limit_switch();
 bool button_pressed(enum button_event btn);
 bool button_is_down(enum button_event btn);
+bool limit_switch_pressed(void);
 
 // Callbacks
 

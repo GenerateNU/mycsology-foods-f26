@@ -58,10 +58,11 @@ static int toggle_mix_light() {
 /* Amount one dial click changes a setpoint by while editing */
 static float cata_step(ui_state_t cata) {
     switch (cata) {
+        case SUBSTRATE_LEVEL: /* inches: one click switches 1 <-> 3 */
+            return SUBSTRATE_LEVEL_HIGH_IN - SUBSTRATE_LEVEL_LOW_IN;
         case TIME:          /* minutes */
         case HUMIDITY:      /* percent */
         case FAN_SPEED:     /* percent */
-        case SUBSTRATE_LEVEL: /* inches*/
             return 1.0f;
         default:
             return 0.1f;
@@ -70,7 +71,14 @@ static float cata_step(ui_state_t cata) {
 
 /* Lower limit for a setpoint */
 static float cata_min(ui_state_t cata) {
-    return (cata == TIME) ? TIME_MIN_MINUTES : 0.0f;
+    switch (cata) {
+        case TIME:
+            return TIME_MIN_MINUTES;
+        case SUBSTRATE_LEVEL:
+            return SUBSTRATE_LEVEL_LOW_IN;
+        default:
+            return 0.0f;
+    }
 }
 
 /* Upper limit for a setpoint */
@@ -81,6 +89,8 @@ static float cata_max(ui_state_t cata) {
         case HUMIDITY:
         case FAN_SPEED:
             return PERCENT_MAX;
+        case SUBSTRATE_LEVEL:
+            return SUBSTRATE_LEVEL_HIGH_IN;
         default:
             return 99.9f;
     }
@@ -230,6 +240,8 @@ int ui_sequence() {
             mcu.mix_start = true;
             toggle_mix_light();
             rake_motion();
+            mcu.mix_start = false;
+            toggle_mix_light();
         }
         if (button_pressed(BTN_UI) && 
         (mcu.cata_state == SUBSTRATE_LEVEL || 
@@ -248,6 +260,7 @@ int ui_sequence() {
                 LOG_INF("mix started during editing.");
                 toggle_mix_light();
                 rake_motion();
+                mcu.mix_start = false;
                 toggle_mix_light();
             }
             LOG_INF("done editing %s", cata_names[mcu.cata_state]);
@@ -268,6 +281,9 @@ static int edit_cata(ui_state_t cata, int32_t *last_pos) {
     if (step >= 1.0f) {
         /* whole-number categories: start on an integer so +1 steps stay exact */
         current_value = roundf(current_value);
+    }
+    if (cata == SUBSTRATE_LEVEL) {
+        current_value = substrate_level_snap(current_value);
     }
     current_value = CLAMP(current_value, min, max);
     int64_t last_change = 0;

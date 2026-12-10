@@ -30,6 +30,13 @@ void ds18b20_history_push(int ch, const struct ds18b20_sample *sample);
 /** How many samples are stored for probe ch (0 … DS18B20_HISTORY_LEN; 0 if ch is invalid). */
 size_t ds18b20_history_count(int ch);
 
+/**
+ * Milliseconds since probe ch's newest sample was stored, or -1 if none is
+ * stored (or ch is invalid). Use it to ignore a probe that stopped responding:
+ * its stored samples stay in the history until it reads again.
+ */
+int64_t ds18b20_history_age_ms(int ch);
+
 /** Average temperature of probe ch's stored samples (0 if none). */
 int16_t ds18b20_history_avg_temp(int ch);
 

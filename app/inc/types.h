@@ -36,4 +36,14 @@ typedef struct {
 
 extern mcu_t mcu;
 
+/* SUBSTRATE_LEVEL setpoint (inches) can only be one of these two */
+#define SUBSTRATE_LEVEL_LOW_IN  1.0f
+#define SUBSTRATE_LEVEL_HIGH_IN 3.0f
+
+/* Snaps any value to the nearest allowed substrate level */
+static inline float substrate_level_snap(float inches) {
+    return (inches >= (SUBSTRATE_LEVEL_LOW_IN + SUBSTRATE_LEVEL_HIGH_IN) / 2.0f)
+           ? SUBSTRATE_LEVEL_HIGH_IN : SUBSTRATE_LEVEL_LOW_IN;
+}
+
 #endif

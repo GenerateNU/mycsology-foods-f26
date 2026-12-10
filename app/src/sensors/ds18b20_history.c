@@ -17,6 +17,7 @@ struct ds18b20_ring {
 	struct ds18b20_sample buf[DS18B20_HISTORY_LEN];
 	size_t head;  /* index of newest sample when count > 0 */
 	size_t count;
+	int64_t updated_ms;  /* k_uptime_get() at the newest push */
 };
 
 static struct ds18b20_ring rings[DS18B20_COUNT];
@@ -64,6 +65,7 @@ void ds18b20_history_push(int ch, const struct ds18b20_sample *sample)
 	}
 
 	r->buf[r->head] = *sample;
+	r->updated_ms = k_uptime_get();
 
 	if (r->count < DS18B20_HISTORY_LEN) {
 		r->count++;
@@ -83,6 +85,22 @@ size_t ds18b20_history_count(int ch)
 	count = r->count;
 	k_mutex_unlock(&hist_lock);
 	return count;
+}
+
+int64_t ds18b20_history_age_ms(int ch)
+{
+	struct ds18b20_ring *r = ring_get(ch);
+	int64_t age = -1;
+
+	if (r == NULL) {
+		return -1;
+	}
+	k_mutex_lock(&hist_lock, K_FOREVER);
+	if (r->count > 0) {
+		age = k_uptime_get() - r->updated_ms;
+	}
+	k_mutex_unlock(&hist_lock);
+	return age;
 }
 
 int16_t ds18b20_history_avg_temp(int ch)

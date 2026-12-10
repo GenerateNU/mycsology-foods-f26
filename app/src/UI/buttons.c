@@ -81,6 +81,15 @@ bool button_pressed(enum button_event btn) {
 }
 
 /**
+ * @brief Reads the live level of the limit switch (no interrupt / toggle state involved)
+ *
+ * @return true while the switch is pressed
+ */
+bool limit_switch_pressed(void) {
+    return gpio_pin_get_dt(&limit_switch) == 1;
+}
+
+/**
  * @brief Reads the live (non-debounced) level of a button
  * 
  * @param btn which button to read

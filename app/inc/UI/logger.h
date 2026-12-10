@@ -2,10 +2,10 @@
 #define LOGGER_H
 
 /*
- * Sensor logger, running in its own thread: each poll reads every SHT30 and
- * DS18B20 once (filling the sht30/ds18b20 history buffers) and writes one
- * JSON line to the run file on the SD card (and to RTT). Logs ~1 Hz for the
- * first 2 minutes, then every 60 s, until logger_stop().
+ * Sensor logger, running in its own thread. It reads every SHT30 and DS18B20
+ * every ~2 s (filling the sht30/ds18b20 history buffers the control loop
+ * uses) and writes a JSON line to the run file on the SD card (and to RTT)
+ * ~1 Hz for the first 2 minutes, then every 60 s, until logger_stop().
  */
 
 /*
