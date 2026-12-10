@@ -1,8 +1,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
+#include <zephyr/logging/log.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/pwm.h>
-
 #include "types.h"
 #include "seven_seg.h"
 #include "buzzer.h"
@@ -13,10 +13,12 @@
 #include "motor.h"
 #include "ui.h"
 #include "control.h"
+#include "sht30.h"
+#include "logger.h"
 
 LOG_MODULE_REGISTER(main_thread);
 
-float default_set_points[7] = {1, 2, 3, 4, 5, 6, 7};
+float default_set_points[7] = {1, 4320, 50, 30, 30, 100, 7};
 float default_current_values[7] = {-1, -1, -1, -1, -1, -1, -1};
 
 mcu_t mcu = { 
@@ -27,15 +29,8 @@ mcu_t mcu = {
     .bake_start = false 
 };
 
-static const struct pwm_dt_spec fan = PWM_DT_SPEC_GET(DT_ALIAS(fan_pwm));
-
 int main(void) {
     k_sleep(K_MSEC(3000));
-
-    // clear_seven_seg(setpoint);
-    // display_seven_seg(setpoint, "belo.");
-    // Should display: belo.
-    // Should play done tune.
 
     init_all_buttons();
     init_limit_switch();
@@ -43,6 +38,8 @@ int main(void) {
 	init_motors();
 	init_dial();
     init_all_fans();
+	sht30_init_all();
+	logger_start();
     
     set_convection_fan_percent(50);
 
@@ -53,6 +50,7 @@ int main(void) {
 			buzzer_play_tune(confirm_tune, 2);
 			control_loop();
 			mcu.bake_start = false;
+			toggle_bake_light();
 		}
         k_sleep(K_MSEC(500));
     }
@@ -62,104 +60,24 @@ int main(void) {
 
 #if 0
 /*
- * Reference only — SHT30 history smoke test (not built).
- * Swap this in locally when flashing sensor-only; do not enable on main.
+ * SD JSONL logger firmware: SHT30 x2 + DS18B20 x6 (see UI/logger.c).
  */
-#include <zephyr/kernel.h>
-#include <zephyr/drivers/i2c.h>
-#include <zephyr/logging/log.h>
-
 #include "sensors/sht30.h"
-#include "sensors/sht30_history.h"
-
-LOG_MODULE_REGISTER(main);
-
-static const struct i2c_dt_spec sht30_i2c = I2C_DT_SPEC_GET(DT_NODELABEL(sht30));
+#include "UI/logger.h"
 
 int main(void)
 {
-	struct sht30_sample sample;
+	k_sleep(K_MSEC(1000));
+	LOG_INF("SD run logger (SHT30 x2 + DS18 x6) starting");
 
-	LOG_INF("SHT30 smoke test starting");
-	if (sht30_init(&sht30_i2c) != 0) {
-		LOG_ERR("sht30_init failed");
-		return -1;
-	}
-
-	sht30_history_reset();
+	sht30_init_all();
+	logger_start();   /* logs in its own thread */
 
 	while (1) {
-		int err = sht30_read(&sht30_i2c, SHT30_REPEAT_HIGH, &sample);
-
-		if (err == 0) {
-			sht30_history_push(&sample);
-			int16_t avgt = sht30_history_avg_temp();
-			uint16_t avgh = sht30_history_avg_hum();
-
-			int t = sample.temp_c_x100;
-			unsigned t_frac = (unsigned)((t < 0) ? -t : t) % 100;
-			unsigned avgt_frac = (unsigned)((avgt < 0) ? -avgt : avgt) % 100;
-
-			LOG_INF("T=%d.%02u C  RH=%u.%02u %%  (history=%u)",
-				t / 100, t_frac,
-				sample.rh_x100 / 100,
-				sample.rh_x100 % 100,
-				(unsigned)sht30_history_count());
-
-			LOG_INF("AVG T=%d.%02u C  AVG RH=%u.%02u %%",
-				avgt / 100, avgt_frac,
-				avgh / 100, avgh % 100);
-		} else {
-			LOG_ERR("sht30_read failed: %d", err);
-		}
-
-		k_msleep(1000);
+		k_sleep(K_FOREVER);
 	}
 
 	return 0;
 }
-#endif
 
-#if 0
-/*
- * Reference only — DS18B20 smoke test via DS2482-800 @ I2C 0x18, ch0.
- * Swap this in locally when flashing sensor-only; do not enable on main.
- */
-#include <zephyr/kernel.h>
-#include <zephyr/logging/log.h>
-
-#include "sensors/ds18b20.h"
-
-LOG_MODULE_REGISTER(main);
-
-static const struct device *w1 = DEVICE_DT_GET(DT_NODELABEL(w1));
-
-int main(void)
-{
-	struct ds18b20_sample sample;
-
-	LOG_INF("DS18B20 smoke test starting (DS2482-800 @ 0x18 ch0)");
-
-	if (!device_is_ready(w1)) {
-		LOG_ERR("W1 bus not ready (DS2482 init failed?)");
-		return -1;
-	}
-
-	while (1) {
-		int err = ds18b20_read(w1, DS18B20_RES_12BIT, &sample);
-
-		if (err == 0) {
-			int t = sample.temp_c_x100;
-			unsigned t_frac = (unsigned)((t < 0) ? -t : t) % 100;
-
-			LOG_INF("T=%d.%02u C", t / 100, t_frac);
-		} else {
-			LOG_ERR("ds18b20_read failed: %d", err);
-		}
-
-		k_msleep(2000);
-	}
-
-	return 0;
-}
 #endif

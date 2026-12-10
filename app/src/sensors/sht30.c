@@ -6,6 +6,7 @@
  */
 
 #include "sensors/sht30.h"
+#include "sensors/sht30_history.h"
 #include <stddef.h> /*for size_t */
 #include <errno.h>
 #include <zephyr/kernel.h>
@@ -32,6 +33,28 @@ static uint8_t sht30_crc8(const uint8_t *data, size_t len)
 	}
 	return crc;
 }
+int sht30_init(const struct i2c_dt_spec *i2c)
+{
+	static const uint8_t soft_reset[] = { 0x30, 0xA2 };
+
+	if (i2c == NULL) {
+		return -EINVAL;
+	}
+	if (!i2c_is_ready_dt(i2c)) {
+		LOG_ERR("I2C bus not ready");
+		return -ENODEV;
+	}
+
+	int err = i2c_write_dt(i2c, soft_reset, sizeof(soft_reset));
+	if (err < 0) {
+		return err;
+	}
+
+	/* Datasheet: soft reset takes up to 1.5 ms. */
+	k_msleep(2);
+	return 0;
+}
+
 int sht30_read(const struct i2c_dt_spec *i2c,
 	       enum sht30_repeatability rep,
 	       struct sht30_sample *out)
@@ -79,13 +102,13 @@ int sht30_read(const struct i2c_dt_spec *i2c,
 	uint32_t wait_ms;
 	switch (rep){
 	case SHT30_REPEAT_HIGH:
-		wait_ms = 14;
+		wait_ms = 16;
 		break;
 	case SHT30_REPEAT_MEDIUM:
-		wait_ms = 5;
+		wait_ms = 6;
 		break;
 	case SHT30_REPEAT_LOW:
-		wait_ms = 3;
+		wait_ms = 4;
 		break;
 	default:
 		LOG_ERR("Invalid repeatability");
@@ -128,3 +151,46 @@ int sht30_read(const struct i2c_dt_spec *i2c,
 
 	
 }
+
+/* ---- Board sensors ---- */
+
+#if DT_NODE_EXISTS(DT_NODELABEL(sht30_0)) && DT_NODE_EXISTS(DT_NODELABEL(sht30_1))
+
+static const struct i2c_dt_spec sht30_mux0 = I2C_DT_SPEC_GET(DT_NODELABEL(sht30_0));
+static const struct i2c_dt_spec sht30_mux1 = I2C_DT_SPEC_GET(DT_NODELABEL(sht30_1));
+#if DT_NODE_EXISTS(DT_NODELABEL(sht30))
+static const struct i2c_dt_spec sht30_direct = I2C_DT_SPEC_GET(DT_NODELABEL(sht30));
+#endif
+
+void sht30_init_all(void)
+{
+	int err;
+
+	err = sht30_init(&sht30_mux0);
+	if (err != 0) {
+		LOG_WRN("sht1 (mux ch0) init failed: %d", err);
+	}
+	err = sht30_init(&sht30_mux1);
+	if (err != 0) {
+		LOG_WRN("sht2 (mux ch1) init failed: %d", err);
+	}
+}
+
+void sht30_read_all(struct sht30_sample out[SHT30_COUNT], bool ok[SHT30_COUNT])
+{
+	ok[0] = (sht30_read(&sht30_mux0, SHT30_REPEAT_HIGH, &out[0]) == 0);
+#if DT_NODE_EXISTS(DT_NODELABEL(sht30))
+	if (!ok[0]) {
+		ok[0] = (sht30_read(&sht30_direct, SHT30_REPEAT_HIGH, &out[0]) == 0);
+	}
+#endif
+	ok[1] = (sht30_read(&sht30_mux1, SHT30_REPEAT_HIGH, &out[1]) == 0);
+
+	for (int i = 0; i < SHT30_COUNT; i++) {
+		if (ok[i]) {
+			sht30_history_push(i, &out[i]);
+		}
+	}
+}
+
+#endif /* sht30_0 && sht30_1 */

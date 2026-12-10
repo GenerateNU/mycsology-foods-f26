@@ -1,0 +1,19 @@
+/* Custom PCB: STM32F405 with 8 MHz HSE crystal.
+ * 8 MHz / M(4) = 2 MHz -> x N(168) = 336 MHz VCO -> /P(2) = 168 MHz SYSCLK, /Q(7) = 48 MHz USB.
+ * Same SYSCLK/APB clocks as the Feather, so the timer prescalers in app.overlay stay valid.
+ */
+&clk_hse {
+	clock-frequency = <DT_FREQ_M(8)>;
+};
+
+&pll {
+	div-m = <4>;
+	mul-n = <168>;
+	div-p = <2>;
+	div-q = <7>;
+};
+
+/* LED: change the pin to whatever your PCB uses (ACTIVE_LOW if the LED goes to 3V3). */
+&led {
+	gpios = <&gpioc 0 GPIO_ACTIVE_HIGH>;
+};

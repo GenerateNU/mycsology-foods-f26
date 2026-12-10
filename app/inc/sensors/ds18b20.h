@@ -3,6 +3,7 @@
 
 #include <zephyr/device.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 /*
  * DS18B20: 1-Wire temperature-only sensor (Maxim / Analog Devices).
@@ -45,5 +46,18 @@ struct ds18b20_sample {
 int ds18b20_read(const struct device *w1,
 		 enum ds18b20_resolution res,
 		 struct ds18b20_sample *out);
+
+/* ---- Board sensors: one probe on each DS2482-800 channel (w1_0 .. w1_5) ---- */
+
+#define DS18B20_COUNT 6
+
+/**
+ * Read every board DS18B20 at 10-bit resolution (~188 ms per probe, so all
+ * six stay near a 1 s budget).
+ *
+ * @param out  out[i] filled when ok[i] is true
+ * @param ok   ok[i] true if probe i was read successfully
+ */
+void ds18b20_read_all(struct ds18b20_sample out[DS18B20_COUNT], bool ok[DS18B20_COUNT]);
 
 #endif /* DS18B20_H */

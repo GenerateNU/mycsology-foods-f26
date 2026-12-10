@@ -4,6 +4,7 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/i2c.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 /*
  * SHT30-D: I2C humidity + temperature sensor (addr 0x44).
@@ -36,6 +37,16 @@ struct sht30_sample {
 };
 
 /**
+ * Soft-reset the SHT30 so it starts from a known state.
+ *
+ * Without this, a sensor left mid-transaction across a power or debug reset
+ * ACKs its address but NACKs measurement commands.
+ *
+ * @return 0 on success, negative errno on failure
+ */
+int sht30_init(const struct i2c_dt_spec *i2c);
+
+/**
  * Take one measurement from the SHT30.
  *
  * @param i2c   DeviceTree I2C spec for this sensor (address + bus)
@@ -48,6 +59,25 @@ struct sht30_sample {
 int sht30_read(const struct i2c_dt_spec *i2c,
 	       enum sht30_repeatability rep,
 	       struct sht30_sample *out);
+
+/* ---- Board sensors: sht1 = mux ch0 (falls back to a direct sensor @0x44
+ *      if the devicetree has one), sht2 = mux ch1 ---- */
+
+#define SHT30_COUNT 2
+
+/**
+ * Soft-reset every board SHT30. Failures are logged and ignored, since
+ * sht30_read_all() reports per-sensor validity anyway.
+ */
+void sht30_init_all(void);
+
+/**
+ * Read every board SHT30 (high repeatability).
+ *
+ * @param out  out[i] filled when ok[i] is true
+ * @param ok   ok[i] true if sensor i was read successfully
+ */
+void sht30_read_all(struct sht30_sample out[SHT30_COUNT], bool ok[SHT30_COUNT]);
 
 #endif /* SHT30_H */
 
